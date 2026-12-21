@@ -15,7 +15,8 @@
   let personal = read('personal', null);
   let usePersonal = !!personal && read('pack','starter') === 'personal';
   let size = read('size',4) === 5 ? 5 : 4, duration = read('duration',80) === 0 ? 0 : 80;
-  let sound = read('sound',false), audio;
+  let sound = read('sound',true), audio, pendingNote;
+  let mediaMode = false;
   let mode, layout, pool, answers, tiles, trail, total, submitted, deadline, tick, notice;
   let drag = null, activeFilter, shown, queue = [];
   const format = number => number.toLocaleString('en-US');
@@ -45,21 +46,74 @@
     for (const tile of tiles) tile.disabled = mode === 'review';
   }
   function soundSwitch(){
-    $('sound').setAttribute('aria-pressed', String(sound));
-    $('sound').querySelector('use').setAttribute('href',sound?'#volume':'#muted');
+    const button=$('sound');
+    button.setAttribute('aria-pressed', String(sound));
+    button.title=sound?'Mute sounds':'Turn on sounds';
+    button.querySelector('use').setAttribute('href',sound?'#volume':'#muted');
   }
-  function tone(hz,seconds=.09) {
-    if(!sound)return;
+  // The first touch may not unlock Web Audio until pointerup or touchend.
+  // Keep only the most recent cue, so a blocked swipe cannot queue a burst of notes.
+  function unlockAudio(){
+    if(!sound || document.hidden)return;
     try {
-      audio ??= new (window.AudioContext || window.webkitAudioContext)();
-      if(audio.state==='suspended') audio.resume().catch(()=>{});
-      const o = audio.createOscillator(), g = audio.createGain(), now = audio.currentTime;
-      o.frequency.value = hz;
-      g.gain.setValueAtTime(.045,now);
-      g.gain.exponentialRampToValueAtTime(.0001,now+seconds);
-      o.connect(g).connect(audio.destination);
-      o.start(now); o.stop(now+seconds);
-    } catch {}
+      if(!audio || audio.state==='closed'){
+        const Context=window.AudioContext || window.webkitAudioContext;
+        if(!Context)return;
+        const ctx=audio=new Context();
+        ctx.onstatechange=()=>{
+          if(audio===ctx && ctx.state==='running')playPending();
+        };
+      }
+      if(audio.state==='suspended' || audio.state==='interrupted'){
+        audio.resume().then(playPending).catch(()=>{});
+      }
+    } catch { /* A later gesture can retry on restricted browsers. */ }
+  }
+  function playPending(){
+    if(!sound || !pendingNote || audio?.state!=='running')return;
+    const {hz,seconds,at}=pendingNote;
+    pendingNote=null;
+    if(document.hidden || performance.now()-at>350)return;
+    const now=audio.currentTime;
+    const note=audio.createOscillator(), envelope=audio.createGain();
+    note.type=hz<350?'triangle':'sine';
+    note.frequency.value=hz;
+    const peak=seconds >= .15 ? .19 : .14;
+    envelope.gain.setValueAtTime(0,now);
+    envelope.gain.linearRampToValueAtTime(peak,now+.004);
+    envelope.gain.exponentialRampToValueAtTime(.0001,now+seconds);
+    note.connect(envelope).connect(audio.destination);
+    note.start(now);note.stop(now+seconds);
+  }
+  function tone(hz,seconds=.12){
+    if(!sound || document.hidden)return;
+    pendingNote={hz,seconds,at:performance.now()};
+    unlockAudio();
+    playPending();
+  }
+  function toggleSound(){
+    sound=!sound;
+    store('sound',sound);
+    soundSwitch();
+    if(!sound){
+      pendingNote=null;
+      const previous=audio;
+      audio=null;
+      if(previous)previous.close().catch(()=>{});
+      if(mediaMode){
+        try{ navigator.audioSession.type='auto'; }catch{}
+        mediaMode=false;
+      }
+      return;
+    }
+    // Request the media channel only on an explicit unmute, never on page load.
+    try{
+      if(navigator.audioSession && /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints>0){
+        navigator.audioSession.type='playback';
+        mediaMode=true;
+      }
+    }catch{}
+    tone(740,.28);
   }
   function message(text,effect='plain') {
     clearTimeout(notice);
@@ -168,17 +222,17 @@
     }
     notice=setTimeout(()=>{ if(mode==='playing')message('Find a word'); },1050);
   }
-  function extend(index){
+  function extend(index,quiet=false){
     if(index<0||index===trail.at(-1))return;
     if(trail.length>=2 && trail.at(-2)===index)trail.pop();
     else if(!trail.includes(index) && (!trail.length || adjacent(trail.at(-1),index)))trail.push(index);
     else return;
-    tone(345+trail.length*38,.05);
+    if(!quiet)tone(465+trail.length*44,.095);
   }
-  function tap(i){
+  function tap(i,heardFirst=false){
     if(trail.at(-1)===i){submit();return}
     if(trail.length && !adjacent(trail.at(-1),i))trail=[];
-    extend(i);showTrail(true);
+    extend(i,heardFirst);showTrail(true);
   }
   function indexAt(rect,x,y,strict) {
     const a=(x-rect.left)*size/rect.width,b=(y-rect.top)*size/rect.height;
@@ -194,7 +248,7 @@
     e.preventDefault(); board.setPointerCapture(e.pointerId);
     begin();
     drag={id:e.pointerId,rect,first,x:e.clientX,y:e.clientY,moved:false};
-    if(!trail.length){draw([first]);message(layout.grid[first],'forming')}
+    if(!trail.length){draw([first]);message(layout.grid[first],'forming');tone(509,.105)}
   });
   function move(e) {
     if(!drag || e.pointerId!==drag.id)return;
@@ -210,13 +264,15 @@
     if(spelled()!==old || trail.length===1)showTrail(false);
   }
   board.addEventListener('pointermove',move);
+  board.addEventListener('touchend',unlockAudio,{passive:true});
   board.addEventListener('pointerup',e=>{
     if(!drag || drag.id!==e.pointerId || expired())return;
+    unlockAudio();
     move(e);
     const {moved,first}=drag;
     drag=null;
     if(moved && trail.length>1)submit();
-    else {if(moved)trail=[];tap(first)}
+    else {const heardFirst=moved || !trail.length;if(moved)trail=[];tap(first,heardFirst)}
   });
   for(const type of ['pointercancel','lostpointercapture'])board.addEventListener(type,e=>{
     if(drag && drag.id===e.pointerId)clearTrail();
@@ -314,10 +370,13 @@
       $('packnote').textContent=clean.length+' boards loaded. '+(persisted?'Saved on this device.':'Storage unavailable. This session only.');
     } catch {$('packnote').textContent='Choose a Word Trainer JSON pack with both board sizes.'}
   };
-  $('sound').onclick=()=>{sound=!sound;store('sound',sound);soundSwitch();tone(660,.18)};
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden)expired()});
+  $('sound').onclick=toggleSound;
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden)pendingNote=null;
+    else {if(audio)unlockAudio();expired()}
+  });
   soundSwitch();load(false,true);
   if('serviceWorker' in navigator && location.protocol!=='file:'){
-    navigator.serviceWorker.register('./sw.js').catch(()=>{ /* Online play remains available. */ });
+    navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).catch(()=>{ /* Online play remains available. */ });
   }
 })();
