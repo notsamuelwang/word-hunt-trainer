@@ -1317,7 +1317,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
       $('duelNote').hidden=false;$('duelNote').textContent=text;
     }
     function shareLink(payload,isResult){
-      const base=location.protocol==='file:'?'https://word-hunt-trainer.web.app/':new URL('./',location.href).href;
+      const base=location.protocol==='file:'?'https://notsamuelwang.github.io/word-hunt-trainer/':new URL('./',location.href).href;
       link=base+'#challenge='+payload;
       linkText=isResult?'Our Word Trainer results':'Can you beat my '+titleFor(size)+' board in 80 seconds?';
       $('duelURL').value=link;
@@ -1658,12 +1658,12 @@ function makeSortMenu(id,restore,defaultColumn,changed){
             });
             if(!updated)return retry();
           }
-          $('learnStyle').href='./learn.css?v=14-current';
+          $('learnStyle').href='./learn.css?v=15-current';
         }
       }
     }
     const script=document.createElement('script');
-    script.src='./learn.js?v=14';
+    script.src='./learn.js?v=15';
     script.onload=()=>{if(window.ratesReady)tab.disabled=false;else retry()};
     script.onerror=retry;
     document.head.append(script);
