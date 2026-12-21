@@ -11,11 +11,10 @@
 <link rel="apple-touch-icon" href="./icon-180.png">
 <link rel="icon" href="./icon-192.png">
 <link rel="stylesheet" href="./style.css">
-<link rel="stylesheet" href="./learn.css">
+<link rel="stylesheet" href="./learn.css?v=4" id="learnStyle">
 <script src="./boards.js" defer></script>
-<script src="./app.js" defer></script>
 <script src="./search.js" defer></script>
-<script src="./learn.js" defer></script>
+<script src="./app.js" defer></script>
 </head>
 <body>
 <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -36,15 +35,15 @@
    <button id="playTab" aria-pressed="true">Play</button>
    <button id="learnTab" aria-pressed="false">Learn</button>
   </nav>
-  <button id="sound" class="round" aria-label="Sound" aria-pressed="false"><svg><use href="#muted"/></svg></button>
+  <button id="sound" class="round" aria-label="Sound" aria-pressed="true"><svg><use href="#volume"/></svg></button>
  </header>
  <section id="learn" aria-label="Learn the dictionary" hidden>
-   <div class="learn-title"><h2>Dictionary</h2><button id="sourceButton">Starter ▾</button></div>
+   <div class="learn-title"><h2>Word frequency</h2><button id="method">How it works</button></div>
    <div class="query">
     <form id="lookup" role="search">
      <label class="query-box">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
-      <input id="pattern" type="text" aria-label="Search words by pattern" placeholder="Try *GG*" spellcheck="false" maxlength="55" autocomplete="off" autocorrect="off" autocapitalize="characters" enterkeyhint="search">
+      <input id="pattern" type="text" aria-label="Search words by pattern" placeholder="Search words or *GG*" spellcheck="false" maxlength="55" autocomplete="off" autocorrect="off" autocapitalize="characters" enterkeyhint="search">
      </label>
      <button type="button" id="erase" aria-label="Clear pattern"><svg><use href="#close"/></svg></button>
     </form>
@@ -56,7 +55,20 @@
     <button id="stars" aria-pressed="false" class="soft">☆ Saved</button>
     <button id="startQuiz" class="gold" disabled>Quiz me</button>
    </div>
-   <section id="matches" aria-label="Search results"></section>
+   <section id="matches" aria-label="Search results">
+    <div id="holdHint">Tap a word to save it. Hold to see longer words.</div>
+    <div class="basis"><span>10M boards per size</span><button id="unit" aria-label="Switch to one in N boards">Percent ⇄</button></div>
+    <table id="rates" aria-label="Share of simulated boards containing each word">
+     <colgroup><col><col><col></colgroup>
+     <thead><tr>
+      <th scope="col"><button data-sort="word">Word <span></span></button></th>
+      <th scope="col"><button data-sort="4">4×4 <span></span></button></th>
+      <th scope="col"><button data-sort="5">5×5 <span></span></button></th>
+     </tr></thead>
+     <tbody id="rows"></tbody>
+    </table>
+    <p id="nothing" hidden></p>
+   </section>
    <button id="more" class="soft wide" hidden>Show more</button>
  </section>
  <section class="hud" aria-label="Round statistics">
@@ -84,14 +96,33 @@
  </div>
 </main>
 <dialog id="dictionary" aria-labelledby="dict-title">
- <div class="dialog-title"><h2 id="dict-title">Dictionary</h2><button class="round" data-close aria-label="Close dictionary"><svg><use href="#close"/></svg></button></div>
- <label class="row">Word list<select id="whichList"><option value="public">Starter</option></select></label>
- <p id="sourceInfo"></p>
- <button class="import wide" id="importText">Import dictionary</button>
- <input type="file" id="wordFile" accept=".txt,text/plain" hidden>
- <p id="importStatus" role="status">Choose a text file with one word per line. Imported words stay on this device.</p>
- <p>Search by letters or pattern. Use <b>*</b> for zero or more letters and <b>?</b> for one. Tap a word to save it. The Play tab uses the answers in its board pack.</p>
+ <div class="dialog-title"><h2 id="dict-title">Word frequency</h2><button class="round" data-close aria-label="Close help"><svg><use href="#close"/></svg></button></div>
+ <p>Tap 4×4 or 5×5 to rank words by how often you can make them on that board size. Tap again to reverse the order. Tap a rate for exact counts.</p>
+ <p>We solved 10 million random boards of each size using the Starter dictionary. Each word counts once per board, even if it has several paths. A dash means no sightings in the sample. Rare words have less certain estimates.</p>
+ <p>These are estimates for the Simulated boards in Play. Our model uses English letter weights, limits ordinary draws to two copies and adds vowels to boards with fewer than four. It approximates the boards we studied.</p>
+ <p>Use <b>*</b> for zero or more letters and <b>?</b> for one. Tap a word to save it. Hold a word to see longer words containing it across the whole Starter dictionary. Each length starts with matches nearest the beginning.</p>
  <button class="gold wide" data-close>Done</button>
+</dialog>
+<dialog id="details" aria-labelledby="detailWord">
+ <div class="dialog-title"><h2 id="detailWord"></h2><button class="round" data-close aria-label="Close details"><svg><use href="#close"/></svg></button></div>
+ <div id="breakdown"></div>
+ <p>Each board counts at most once. A word with no sightings may still be possible.</p>
+ <button class="soft wide" id="seeLonger">See longer words</button>
+ <button class="gold wide" id="saveDetail">Save word</button>
+</dialog>
+<dialog id="longer" aria-labelledby="longerTitle">
+ <div class="dialog-title">
+  <h2 id="longerTitle">Words containing <strong id="rootWord"></strong></h2>
+  <button class="round" data-close aria-label="Close longer words"><svg><use href="#close"/></svg></button>
+ </div>
+ <div class="range-tools">
+  <span id="longerCount" role="status"></span>
+  <select id="longerLength" aria-label="Filter longer words by length"></select>
+ </div>
+ <div id="longerScroll">
+  <div id="longerList"></div>
+  <button class="soft wide" id="moreLonger" hidden>Show more</button>
+ </div>
 </dialog>
 <dialog id="quiz" aria-labelledby="quiz-title">
  <div class="dialog-title"><h2 id="quiz-title">Recall challenge</h2><button class="round" data-close aria-label="Close quiz"><svg><use href="#close"/></svg></button></div>
@@ -105,15 +136,15 @@
  <div id="setup">
   <label class="row">Round length<select id="length"><option value="80">1 min 20 sec</option><option value="0">Untimed</option></select></label>
   <label class="row">Board pack<select id="pack"><option value="starter">Starter · 100</option></select></label>
-  <button class="import" id="import">Import practice pack</button>
+  <button class="import" id="import">Import board layouts</button>
   <input type="file" id="file" accept=".json,application/json" hidden>
-  <p id="packnote" role="status">Imported boards stay in this browser.</p>
+  <p id="packnote" role="status">Board imports use only the letters. All boards use the Starter dictionary.</p>
  </div>
  <p id="locked" hidden>Finish this round to change the timer or board pack. The clock keeps running.</p>
  <div class="personal"><span id="record"></span><strong id="best"></strong></div>
  <p id="help">Swipe across adjacent tiles in any direction. Lift to submit. Or tap tiles and press the check mark. Drag back one tile to undo.</p>
  <p>Use each tile once per word. Three letters score 100 points, four score 400, five score 800 and six score 1,400. Each extra letter adds 400.</p>
- <p>Practice lists may differ from other games. <a href="./WORDS-LICENSE.txt" target="_blank" rel="noopener">Word list credits</a></p>
+ <p>Simulated boards use the same model as Learn. Word lists may differ from other games. <a href="./WORDS-LICENSE.txt" target="_blank" rel="noopener">Word list credits</a></p>
  <button class="gold wide" data-close>Done</button>
 </dialog>
 <dialog id="confirm" aria-labelledby="confirm-title">

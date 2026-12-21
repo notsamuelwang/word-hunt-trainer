@@ -8,7 +8,6 @@
 .learn-title,.lengths,.result-tools{justify-content:space-between}
 .learn-title{margin:4px 0 12px}
 .learn-title h2{font-size:26px;letter-spacing:-.5px;text-shadow:var(--shadow)}
-#sourceButton{background:#123d2c99;border-radius:19px;min-height:40px;font-size:14px;border:1px solid #d4f7b54d;padding:0 14px}
 .query,#matches{padding:13px;background:linear-gradient(150deg,#214d34f7,#153e30fa);box-shadow:inset 0 0 0 1px #d1eaba57,0 4px 9px #0a291f40;border-radius:21px}
 #lookup,#guess{background:#fff7dd;color:#202e1d;border-radius:12px;box-shadow:inset 0 2px 3px #7a4a188c}
 #lookup{padding-left:13px;gap:0}
@@ -28,21 +27,84 @@
 .result-tools b{flex:1;text-shadow:var(--shadow);font-size:16px}
 #startQuiz[disabled]{opacity:.45}
 #matches{padding:7px 12px 12px}
-#matches h3{font-size:13px;letter-spacing:.015em;display:flex;justify-content:space-between;margin:0;color:#d6e7bb;line-height:39px}
-#matches h3 span{font-weight:500}
 #matches p{font-size:15px;line-height:1.45;margin:10px 3px;overflow-wrap:anywhere}
-.terms{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
-.terms.long{grid-template-columns:repeat(2,minmax(0,1fr))}
-.terms.longer{grid-template-columns:1fr}
-.terms button{background:#103727ad;border:1px solid #b8dc9240;min-height:44px;border-radius:10px;font:700 15px/1.24 system-ui,sans-serif;letter-spacing:.02em;position:relative;overflow-wrap:anywhere;padding:0 2px}
-.terms button mark{background:none;color:#ffe191}
-.terms button[aria-pressed=true] mark{color:#725112}
-.terms button[aria-pressed=true]:after{content:'★';position:absolute;font-size:10px;right:4px;top:2px}
 #more{margin:12px 0}
-#importText{border:1px solid #e6f7cc70}
 #guess{padding:5px 11px;font-size:17px}
 #guess::placeholder,#pattern::placeholder{color:#76806b;font-weight:500;letter-spacing:0;text-transform:none}
 #prompt{font-size:24px;letter-spacing:.07em;overflow-wrap:anywhere;color:#ffe4a6;margin:0 0 14px;text-align:center;font-weight:750}
 #guesses{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}
 #guesses span{font-size:14px;letter-spacing:.035em;background:#c4ed882b;color:#ecffb7;border-radius:10px;padding:6px 9px;overflow-wrap:anywhere;max-width:100%}
-@media(max-width:368px){.terms{grid-template-columns:repeat(2,minmax(0,1fr))}.terms.long{grid-template-columns:1fr}.terms button{font-size:14px}.result-tools button{padding:0 10px;font-size:13px}.result-tools b{font-size:14px}.special button{font-size:13px}.lengths select{width:27%}}
+@media(max-width:368px){.result-tools button{padding:0 10px;font-size:13px}.result-tools b{font-size:14px}.special button{font-size:13px}.lengths select{width:27%}}
+#method{font-size:14px;min-height:44px;color:#ffefbf;text-decoration:underline;text-underline-offset:4px;text-shadow:var(--shadow)}
+#matches{padding:0 10px 10px;border-radius:17px}
+.basis{display:flex;align-items:center;justify-content:space-between;min-height:43px;padding:0 5px;font-size:13px;font-weight:550;color:#d4e9c4}
+#unit{font-size:13px;min-height:42px;color:#ffdf95}
+#rates{width:100%;border-collapse:separate;table-layout:fixed;border-spacing:0;font:600 14px/1.3 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+#rates col:first-child{width:41%}
+#rates.odds col:first-child{width:36%}
+#rates th,#rates td{padding:0}
+#rates th{position:sticky;top:0;z-index:1;background:#102f24}
+#rates th:first-child{border-radius:10px 0 0 10px}
+#rates th:last-child{border-radius:0 10px 10px 0}
+#rates button{width:100%;min-height:45px;text-align:right;display:block;padding:4px 8px;letter-spacing:0}
+#rates th button{color:#e0eed6;font-weight:730}
+#rates th span{color:#acd3ae}
+#rates th:first-child button{padding-left:14px;text-align:left}
+#rates th[aria-sort=descending] button,#rates th[aria-sort=ascending] button{color:#372b12;background:linear-gradient(#fff0ba,#f3c873);border-radius:10px}
+#rates th[aria-sort=descending] span,#rates th[aria-sort=ascending] span{color:inherit}
+#rates td{border-bottom:1px solid #e8ffd516}
+#rates td button{font-weight:540;color:#e1efdb}
+#rates[data-ranked="4"] td:nth-child(2) button,#rates[data-ranked="5"] td:nth-child(3) button{color:#ffe199;font-weight:720}
+#rates button.entry{display:flex;align-items:center;text-align:left;gap:7px;padding:5px 3px;font-weight:730;color:#fcfdee;border-radius:9px;background:transparent;box-shadow:none;text-shadow:none}
+.entry span{overflow-wrap:anywhere}
+.entry:before{content:'☆';font:normal 19px/1 system-ui;color:#9cbca1}
+.entry[aria-pressed=true]:before{content:'★';color:#ffcf6c}
+.entry mark{background:#ffe3862b;color:#ffde88;border-radius:3px}
+#breakdown section{padding:16px 0;border-bottom:1px solid #f1fff734}
+#breakdown strong{font-size:19px;color:#ffe39e}
+#breakdown div{padding-top:6px;font-size:14px}
+#detailWord{overflow-wrap:anywhere;max-width:78%}
+#matches p{padding:14px 4px}
+@media(max-width:395px){#rates{font-size:13px}#rates button{padding:3px 4px}#rates.odds col:first-child{width:32%}#rates button.entry{gap:4px}.entry:before{font-size:16px}}
+@media(max-width:360px){#rates{font-size:12px}#rates col:first-child{width:37%}#rates.odds{font-size:11px}#rates.odds col:first-child{width:30%}#matches{padding:0 6px 8px}.result-tools b{font-size:13px}.result-tools button{padding:0 9px}}
+/* Feedback follows the word without moving the grid. */
+#message[data-effect=good],#message[data-effect=again],#message[data-effect=bad],#message[data-effect=forming]{
+ border-radius:13px;padding:5px 15px;box-shadow:inset 0 1px 0 #ffffff45,0 2px 0 #09281366,0 3px 7px #143b2560;
+ font:800 clamp(17px,5.6vw,24px)/1.15 system-ui,sans-serif;letter-spacing:.03em;min-width:64px}
+#message[data-effect=forming]{background:#143f30cc}
+#message[data-effect=good]{background:linear-gradient(#dcf893,#a7dc63);color:#1a411f;text-shadow:0 1px #ffffff60}
+#message[data-effect=again]{background:#ffdf8b;color:#614318;text-shadow:none}
+#message[data-effect=bad]{background:#843a2d;color:#fff1dc;text-shadow:none}
+#message.compact{font-size:clamp(12px,3.6vw,16px);padding:6px 10px;letter-spacing:0}
+#message .gain{font-size:.8em;font-weight:730;padding-left:.55em}
+#game[data-mode=playing] .frame[data-trace=again] .tile.chosen{background:linear-gradient(140deg,#fff3c4,#efbe60);color:#553b18}
+#game[data-mode=playing] .frame[data-trace=again] polyline{stroke:#f9dc86}
+#game[data-mode=playing] .frame[data-trace=good] .tile.chosen{background:linear-gradient(145deg,#deff92,#91d251);color:#153d23}
+#game[data-mode=playing] .frame[data-trace=forming] .tile.chosen{background:linear-gradient(150deg,#fffdf1,#ffeeae);color:#30250e}
+#game[data-mode=playing] .frame[data-trace=forming] polyline{stroke:#ffefaf}
+#game[data-mode=review] #message{font-size:16px;padding:4px 13px}
+#game[data-mode=review] #message.compact{font-size:12px}
+@media(prefers-reduced-motion:no-preference){
+ #message.pop{animation:confirmWord .22s ease-out}
+ @keyframes confirmWord{0%{transform:scale(.94)}45%{transform:scale(1.065)}100%{transform:scale(1)}}
+}
+
+/* Keep the source list in place while browsing words with a shared spelling. */
+#holdHint{padding:12px 4px 9px;border-bottom:1px solid #ecffda25;color:#f0f6db;font:550 clamp(11px,3.3vw,14px)/1.35 system-ui,sans-serif;text-align:center}
+#seeLonger{margin-bottom:11px}
+#longer[open]{display:flex;flex-direction:column;width:min(94vw,460px);max-height:86dvh;padding:17px 16px 13px;overflow:hidden}
+#longer .round{flex:none}
+#longerTitle{font-size:16px;overflow-wrap:anywhere}
+#rootWord{display:block;font:800 24px/1.25 system-ui,sans-serif;letter-spacing:.05em;color:#ffdf8f}
+.range-tools{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:11px 0 12px;color:#d6efbf;font-size:15px;min-height:20px}
+.range-tools select{min-height:42px;padding:6px 9px;border:1px solid #e5f5ab42;color:#fcfdea}
+#longerScroll{overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;border-radius:12px}
+#longerList h3{display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:1;margin:0;background:#123829;color:#e6f3dc;font-size:14px;padding:9px 12px;border-radius:10px}
+#longerList h3 span{font:600 13px/1 system-ui,sans-serif;color:#c5deb5}
+#longerList>div{display:flex;align-items:center;flex-wrap:wrap;gap:7px;padding:9px 0 16px}
+#longerList button{font:700 15px/1.3 system-ui,sans-serif;letter-spacing:.02em;min-height:43px;padding:7px 10px;max-width:100%;overflow-wrap:anywhere;background:#fffdea0e;color:#f8fff6;border:1px solid #efffcd33;border-radius:10px}
+#longerList button:focus-visible{outline-offset:-2px}
+#longerList mark{border-radius:3px;background:#ffdd8b;color:#3f320c}
+#moreLonger{margin:1px 0 9px}
+html:has(#longer[open]){overflow:hidden}
+@media(max-width:370px){.learn-title h2{font-size:21px}#method{font-size:12px}}
