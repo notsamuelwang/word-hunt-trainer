@@ -372,7 +372,16 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     $('maxScore').hidden=$('maxWords').hidden=mode!=='review';
     for(const id of ['ready','playing']) $(id).hidden = mode !== id;
     $('summary').hidden = $('sortReview').hidden = mode !== 'review';
-    for (const tile of tiles) tile.disabled = mode === 'review';
+    $('startBoard').hidden=mode!=='ready';
+    board.inert=mode==='ready';
+    // Keep the letters out of the preview, including its accessibility labels.
+    tiles.forEach((tile,i)=>{
+      tile.disabled=mode!=='playing';
+      if(mode==='ready')return;
+      const letter=layout.grid[i];
+      tile.textContent=letter;
+      tile.setAttribute('aria-label',letter+' row '+(Math.floor(i/size)+1)+' column '+(i%size+1));
+    });
   }
   const volumeSlider=$('volumeSlider');
   let volume=Math.min(100,Math.max(1,Number(read('volume',35))||35));
@@ -591,10 +600,12 @@ function makeSortMenu(id,restore,defaultColumn,changed){
   function begin() {
     if(mode!=='ready')return;
     setMode('playing');
+    message('Find a word');
     startedAt=Date.now();
     deadline = startedAt + duration*1000;
     if(duration)tick = setInterval(expired,100);
   }
+  $('startBoard').onclick=begin;
   function draw(path,numbered=false) {
     tiles.forEach((tile,i)=>{
       const step=path.indexOf(i);
@@ -635,7 +646,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     const target=round||(retry?layout:null);
     const source=target?.source||pack;
     const fixed=source==='starter'&&target?starter.find(b=>b.grid===target.grid):null;
-    board.inert=true;
+    $('startBoard').disabled=true;
     let offline=false;
     if((source!=='starter'||(target&&!fixed))&&!dictionaryWords){
       message('Loading words…');
@@ -644,7 +655,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     }
     await historyReady;
     if(token!==loadToken)return;
-    board.inert=false;
+    $('startBoard').disabled=false;
     if(!offline&&!historyVolatile)$('historyWarning').hidden=true;
     if(offline&&round){
       $('historyWarning').hidden=false;
@@ -670,14 +681,13 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     board.parentElement.style.setProperty('--n',size);
     $('route').setAttribute('viewBox','0 0 100 100');
     $('route').setAttribute('preserveAspectRatio','none');
-    [...layout.grid].forEach((letter,i)=>{
+    [...layout.grid].forEach((_,i)=>{
       const tile=document.createElement('button');
       tile.className='tile';
-      tile.textContent=letter;
-      tile.setAttribute('aria-label',letter+' row '+(Math.floor(i/size)+1)+' column '+(i%size+1));
+      tile.textContent='?';
       tile.style.setProperty('--x',(37*i%100)+'%');
       tile.style.setProperty('--y',(67*i%100)+'%');
-      tile.addEventListener('click',e=>{if(!e.detail && mode!=='review' && !expired()){begin();tap(i)}});
+      tile.addEventListener('click',e=>{if(!e.detail&&mode==='playing'&&!expired())tap(i)});
       board.append(tile); tiles.push(tile);
     });
     syncSize();
@@ -686,15 +696,15 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     stage.querySelector('h1').textContent=challenge?'Challenge':'Word Trainer';
     if(challenge){
       seen.add(layout.grid);
-      begin();message('Find a word');
+      begin();
     }else if(reviewOnly){
       showReview(round,true);
     }else if(offline){
       message('Offline · fixed board');
     }else if(prior.length){
-      message('Swipe to replay');
+      message('Replay this board');
       $('message').append(element('span',playCount(prior.length)+' · Best '+format(bestScore(prior)),'prior-best'));
-    }else message('Swipe to start');
+    }else message('Swipe to connect letters');
     window.scrollTo(0,0);
   }
   const spelled = () => trail.map(i=>layout.grid[i]).join('');
@@ -739,12 +749,12 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     return Math.floor(b)*size+Math.floor(a);
   }
   board.addEventListener('pointerdown',e=>{
-    if(drag || mode==='review' || e.button!==0 || expired())return;
+    if(drag || mode!=='playing' || e.button!==0 || expired())return;
     const rect=board.getBoundingClientRect();
     const first=indexAt(rect,e.clientX,e.clientY,false);
     if(first<0)return;
     e.preventDefault(); board.setPointerCapture(e.pointerId);
-    begin();unlockAudio(true);
+    unlockAudio(true);
     drag={id:e.pointerId,rect,first,x:e.clientX,y:e.clientY,moved:false};
     if(!trail.length){draw([first]);message(layout.grid[first],'forming');stepSound(1)}
   });
@@ -864,10 +874,13 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     const tie=byLength?secondary:byRate?rateTie:null;
     const metric=byRate?primary.column:byLength&&secondary.column!=='word'?secondary.column:null;
     showOrder(filter,primary,tie,metric);
-    const extensions=new Set();
+    const extensions=new Map();
     if(filter==='missed'&&extensionOrder!=='off'){
+      // The longest matching base gives the smallest number of added letters.
+      const bases=[...submitted].sort((a,b)=>b.length-a.length);
       for(const w of items){
-        if(submitted.has(w.slice(1))||submitted.has(w.slice(0,-1)))extensions.add(w);
+        const base=bases.find(f=>f.length<w.length&&(w.startsWith(f)||w.endsWith(f)));
+        if(base)extensions.set(w,w.length-base.length);
       }
     }
     if(!items.length){
@@ -900,21 +913,27 @@ function makeSortMenu(id,restore,defaultColumn,changed){
       const first=compare(primary),second=tie?compare(tie):alpha;
       const priority=extensionOrder==='last'?-1:1;
       items.sort((a,b)=>{
-        if(extensions.has(a)!==extensions.has(b))return extensions.has(a)?-priority:priority;
+        const addedA=extensions.get(a),addedB=extensions.get(b);
+        if(addedA!==addedB){
+          if(!addedA||!addedB)return addedA?-priority:priority;
+          return addedA-addedB;
+        }
         return first(a,b)||second(a,b)||alpha(a,b);
       });
     }
     const group=document.createDocumentFragment();
     let previous;
     for(const w of items){
-      const extension=extensions.has(w);
-      const newSection=extensions.size>0&&(!previous||extension!==extensions.has(previous));
+      const added=extensions.get(w);
+      const newSection=extensions.size>0&&(!previous||extensions.has(w)!==extensions.has(previous));
+      const newDistance=added!==extensions.get(previous);
       const newLength=byLength&&w.length!==previous?.length;
-      if(newSection||newLength){
-        // One full-width break even when the section and the length change together.
+      if(newSection||newDistance||newLength){
         const heading=document.createElement('h3');
-        const section=newSection?(extension?'Extensions':'Other words'):'';
-        heading.textContent=[section,byLength?w.length+' letters':''].filter(Boolean).join(' · ');
+        const section=newSection?(added?'Extensions':'Other words'):'';
+        const length=byLength?w.length+' letters':'';
+        const extra=added?'+'+added+(byLength?'':added===1?' letter':' letters'):'';
+        heading.textContent=[section,length,extra].filter(Boolean).join(' · ');
         if(newSection)heading.className='section-start';
         group.append(heading);
       }
@@ -1297,12 +1316,12 @@ function makeSortMenu(id,restore,defaultColumn,changed){
             });
             if(!updated)return retry();
           }
-          $('learnStyle').href='./learn.css?v=11-current';
+          $('learnStyle').href='./learn.css?v=12-current';
         }
       }
     }
     const script=document.createElement('script');
-    script.src='./learn.js?v=11';
+    script.src='./learn.js?v=12';
     script.onload=()=>{if(window.ratesReady)tab.disabled=false;else retry()};
     script.onerror=retry;
     document.head.append(script);
