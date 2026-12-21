@@ -11,6 +11,26 @@ const TrainerWords = (() => {
     if(!promise)promise=readList().catch(e=>{promise=null;throw e});
     return promise;
   }
+  async function getRates(){
+    const r=await fetch('./frequencies.json');
+    if(!r.ok)throw Error();
+    return r.json();
+  }
+  let ratePromise;
+  function rates(){
+    if(!ratePromise){
+      ratePromise=Promise.all([words(),getRates()]).then(([list,stats])=>{
+        if(!stats.boardsPerSize||stats[4].length!==list.length||stats[5].length!==list.length)throw Error();
+        return {list,stats};
+      }).catch(e=>{ratePromise=null;throw e});
+    }
+    return ratePromise;
+  }
+  function percent(n,total){
+    if(!n)return '—';
+    const p=n*100/total;
+    return p.toFixed(p>=1?2:p>=.1?3:p>=.01?4:5)+'%';
+  }
   function generate(n){
     const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZ',vowels='AEIOU';
     const weights=[8167,1492,2782,4253,12702,2228,2015,6094,6966,153,772,4025,2406,6749,7507,1929,95,5987,6327,9056,2758,978,2360,150,1974,74];
@@ -68,8 +88,61 @@ const TrainerWords = (() => {
     for(let i=0;i<grid.length;i++)visit(i,0,'',0,sorted.length);
     return answers;
   }
-  return {words,generate,solve};
+  return {words,generate,solve,rates,percent};
 })();
+
+// Use the same controls for Learn and review, with separate saved settings.
+function makeSortMenu(id,restore,defaultColumn,changed){
+  const $=id=>document.getElementById(id);
+  const box=$(id), longer=id==='longerSort';
+  const primary=makeRow('Sort by',false);
+  const secondary=makeRow('Then by',true);
+  function makeRow(label,second){
+    const row=$('sortRow').content.firstElementChild.cloneNode(true);
+    const select=row.querySelector('select'), button=row.querySelector('button');
+    const field=second?'thenBy':'column',direction=second?'thenDesc':'desc';
+    select.id=id+(second?'Then':'By');
+    row.querySelector('label').htmlFor=select.id;
+    row.querySelector('label').textContent=label;
+    if(second){
+      select.querySelector('[value="length"]').remove();
+      if(longer)select.add(new Option('Match position','position'),0);
+    }else if(id==='missedSort'){
+      select.add(new Option('Extensions','extension'),0);
+    }else if(id==='foundSort'){
+      select.add(new Option('Found order','sequence'),0);
+    }
+    const valid=[...select.options].some(opt=>opt.value===restore[field]);
+    const fallback=second?(longer?'position':'word'):defaultColumn;
+    const column=valid?restore[field]:fallback;
+    const desc=valid&&typeof restore[direction]==='boolean'?restore[direction]:byFrequency(column);
+    const state={row,select,button,column,desc};
+    select.onchange=()=>choose(state,select.value);
+    button.onclick=()=>choose(state,state.column);
+    box.append(row);
+    return state;
+  }
+  function byFrequency(column){return column==='4'||column==='5'}
+  function choose(state,column){
+    state.desc=state.column===column?!state.desc:byFrequency(column);
+    state.column=column;
+    render();
+    changed({column:primary.column,desc:primary.desc,thenBy:secondary.column,thenDesc:secondary.desc});
+  }
+  function render(){
+    for(const {select,button,column,desc} of [primary,secondary]){
+      select.value=column;
+      const labels={word:['A–Z','Z–A'],length:['Short','Long'],position:['Early','Late'],extension:['First','Last'],sequence:['First','Last']};
+      const [low,high]=labels[column]||['Low','High'];
+      button.textContent=desc?high+' ↓':low+' ↑';
+      const name=select.selectedOptions[0].textContent;
+      button.setAttribute('aria-label','Reverse '+name+' order, currently '+(desc?'descending':'ascending'));
+    }
+    secondary.row.hidden=primary.column!=='length';
+  }
+  render();
+  return {primary,secondary,select:column=>choose(primary,column)};
+}
 
 (() => {
   const $ = id => document.getElementById(id);
@@ -115,43 +188,98 @@ const TrainerWords = (() => {
     return [];
   }
   function setMode(value) {
+    if(value!=='review')reviewVersion++;
     mode = value;
     stage.dataset.mode = mode;
     for(const id of ['ready','playing']) $(id).hidden = mode !== id;
-    $('summary').hidden = mode !== 'review';
+    $('summary').hidden = $('sortReview').hidden = mode !== 'review';
     for (const tile of tiles) tile.disabled = mode === 'review';
   }
+  const volumeSlider=$('volumeSlider');
+  let volume=Math.min(100,Math.max(1,Number(read('volume',35))||35));
+  let output, stalledSince, previewTimer, clockCheck, releaseTimer;
+  const supportsMedia=!!navigator.audioSession&&/iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints>0;
+  $('mediaOption').hidden=!supportsMedia;
+  $('playback').checked=read('playback',true);
   function soundSwitch(){
     const button=$('sound');
-    button.setAttribute('aria-pressed', String(sound));
+    button.setAttribute('aria-pressed',String(sound));
     button.title=sound?'Mute sounds':'Turn on sounds';
     button.querySelector('use').setAttribute('href',sound?'#volume':'#muted');
+    volumeSlider.value=sound?volume:0;
+    $('volumeValue').textContent=volumeSlider.value+'%';
+    $('testSound').textContent=sound?'Test sound':'Unmute';
   }
-  // The first touch may not unlock Web Audio until pointerup or touchend.
-  // Keep only the most recent cue, so a blocked swipe cannot queue a burst of notes.
-  function unlockAudio(){
-    if(!sound || document.hidden)return;
-    try {
-      if(!audio || audio.state==='closed'){
-        const Context=window.AudioContext || window.webkitAudioContext;
+  function mediaPlayback(active){
+    if(!supportsMedia)return;
+    const use=active&&$('playback').checked;
+    try{
+      if(use||mediaMode)navigator.audioSession.type=use?'playback':'auto';
+      mediaMode=use;
+    }catch{}
+  }
+  function closeAudio(){
+    clearTimeout(clockCheck);clockCheck=null;clearTimeout(previewTimer);clearTimeout(releaseTimer);
+    const ctx=audio;
+    audio=null;output=null;pendingNote=null;stalledSince=null;
+    if(ctx){
+      ctx.onstatechange=null;
+      if(ctx.state!=='closed')ctx.close().catch(()=>{});
+    }
+    mediaPlayback(false);
+  }
+  // A smooth limiter gives the slider headroom for overlapping notes on fast swipes.
+  const curve=Float32Array.from({length:4097},(_,i)=>.98*Math.tanh(6*(i/2048-1)));
+  function unlockAudio(gesture=false){
+    if(!sound||document.hidden)return;
+    try{
+      const now=performance.now();
+      if(gesture===true&&audio&&stalledSince!=null&&now-stalledSince>550){
+        const next=pendingNote;
+        closeAudio();pendingNote=next;
+      }
+      if(!audio||audio.state==='closed'){
+        const Context=window.AudioContext||window.webkitAudioContext;
         if(!Context)return;
+        mediaPlayback(true);
         const ctx=audio=new Context();
+        output=ctx.createGain();
+        output.gain.value=volume/100;
+        const limit=ctx.createWaveShaper();
+        limit.curve=curve;
+        output.connect(limit).connect(ctx.destination);
         ctx.onstatechange=()=>{
-          if(audio===ctx && ctx.state==='running')playPending();
+          if(audio===ctx&&ctx.state==='running'){stalledSince=null;playPending()}
         };
       }
-      if(audio.state==='suspended' || audio.state==='interrupted'){
-        audio.resume().then(playPending).catch(()=>{});
+      if(audio.state==='suspended'||audio.state==='interrupted'){
+        stalledSince??=now;
+        const ctx=audio;
+        ctx.resume().then(()=>{if(audio===ctx)playPending()}).catch(()=>{});
+      }else if(audio.state==='running')playPending();
+    }catch{closeAudio()}
+  }
+  function checkClock(ctx,at){
+    if(clockCheck)return;
+    clockCheck=setTimeout(()=>{
+      clockCheck=null;
+      if(audio===ctx&&ctx.currentTime===at&&!document.hidden){
+        stalledSince=performance.now()-600;
       }
-    } catch { /* A later gesture can retry on restricted browsers. */ }
+    },380);
   }
   function playPending(){
-    if(!sound || !pendingNote || audio?.state!=='running')return;
+    if(!sound||!pendingNote||audio?.state!=='running')return;
     const {notes,at}=pendingNote;
     pendingNote=null;
-    if(document.hidden || performance.now()-at>350)return;
+    if(document.hidden||performance.now()-at>1500)return;
     const base=audio.currentTime;
-    // A quick wooden attack and a quieter, shorter overtone keep rapid swipes legible.
+    checkClock(audio,base);
+    clearTimeout(releaseTimer);
+    if(mediaMode&&mode!=='playing'){
+      releaseTimer=setTimeout(()=>{if(mode!=='playing')closeAudio()},1000);
+    }
+    // A quick wooden attack and a quieter overtone keep rapid swipes distinct.
     for(const [hz,duration,gain,delay=0,bend=1] of notes){
       const start=base+delay;
       for(const [ratio,level,decay] of [[1,gain,duration],[2.64,gain*.155,duration*.31]]){
@@ -161,15 +289,15 @@ const TrainerWords = (() => {
         g.gain.setValueAtTime(0,start);
         g.gain.linearRampToValueAtTime(level,start+.003);
         g.gain.exponentialRampToValueAtTime(.0001,start+decay);
-        o.connect(g).connect(audio.destination);
+        o.connect(g).connect(output);
         o.start(start);o.stop(start+decay+.002);
       }
     }
   }
   function playNotes(notes){
-    if(!sound || document.hidden)return;
+    if(!sound||document.hidden)return;
     pendingNote={notes,at:performance.now()};
-    unlockAudio();playPending();
+    unlockAudio();
   }
   function tone(hz,seconds=.12){playNotes([[hz,seconds,.16]])}
   function stepSound(length,back=false){
@@ -186,30 +314,55 @@ const TrainerWords = (() => {
       playNotes(notes);
     }
   }
-  function toggleSound(){
-    sound=!sound;
-    store('sound',sound);
+  function setSound(on){
+    sound=on;store('sound',sound);
+    $('audioStatus').hidden=true;
+    if(!sound)closeAudio();
     soundSwitch();
-    if(!sound){
-      pendingNote=null;
-      const previous=audio;
-      audio=null;
-      if(previous)previous.close().catch(()=>{});
-      if(mediaMode){
-        try{ navigator.audioSession.type='auto'; }catch{}
-        mediaMode=false;
-      }
-      return;
-    }
-    // Request the media channel only on an explicit unmute, never on page load.
-    try{
-      if(navigator.audioSession && /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints>0){
-        navigator.audioSession.type='playback';
-        mediaMode=true;
-      }
-    }catch{}
-    tone(740,.28);
   }
+  function toggleSound(){
+    setSound(!sound);
+    if(sound)tone(740,.28);
+  }
+  volumeSlider.oninput=()=>{
+    const next=Number(volumeSlider.value);
+    if(next>0){volume=next;store('volume',volume)}
+    setSound(next>0);
+    if(sound&&output)output.gain.setTargetAtTime(volume/100,audio.currentTime,.008);
+  };
+  volumeSlider.onchange=()=>{
+    if(!sound)return;
+    if(output){
+      output.gain.cancelScheduledValues(audio.currentTime);
+      output.gain.setValueAtTime(volume/100,audio.currentTime);
+    }
+    tone(740,.22);
+  };
+  $('playback').onchange=()=>{
+    store('playback',$('playback').checked);
+    if(sound){closeAudio();tone(740,.24)}
+  };
+  $('testSound').onclick=()=>{
+    // This is also a manual restart if the browser lost its output device.
+    closeAudio();setSound(true);tone(740,.28);
+    const ctx=audio,start=ctx?.currentTime;
+    previewTimer=setTimeout(()=>{
+      if(!sound||document.hidden||ctx!==audio)return;
+      const failed=!ctx||ctx.state!=='running'||ctx.currentTime===start;
+      $('audioStatus').hidden=!failed;
+      if(failed)$('audioStatus').textContent='Audio did not start. Try Test sound again or reopen this page.';
+    },650);
+  };
+  function resumeOnGesture(){
+    if(audio||mode==='playing')unlockAudio(true);
+  }
+  // Some mobile browsers only grant audio access when the finger lifts.
+  for(const type of ['touchend','pointerup','keydown']){
+    document.addEventListener(type,resumeOnGesture,{capture:true,passive:true});
+  }
+  window.addEventListener('pagehide',closeAudio);
+  window.addEventListener('pageshow',()=>{if(audio)unlockAudio()});
+  window.addEventListener('focus',()=>{if(audio)unlockAudio()});
   function message(text,effect='plain') {
     clearTimeout(notice);
     const label=$('message');
@@ -369,7 +522,7 @@ const TrainerWords = (() => {
     const first=indexAt(rect,e.clientX,e.clientY,false);
     if(first<0)return;
     e.preventDefault(); board.setPointerCapture(e.pointerId);
-    begin();
+    begin();unlockAudio(true);
     drag={id:e.pointerId,rect,first,x:e.clientX,y:e.clientY,moved:false};
     if(!trail.length){draw([first]);message(layout.grid[first],'forming');stepSound(1)}
   });
@@ -387,7 +540,6 @@ const TrainerWords = (() => {
     if(spelled()!==old || trail.length===1)showTrail(false);
   }
   board.addEventListener('pointermove',move);
-  board.addEventListener('touchend',unlockAudio,{passive:true});
   board.addEventListener('pointerup',e=>{
     if(!drag || drag.id!==e.pointerId || expired())return;
     unlockAudio();
@@ -408,29 +560,115 @@ const TrainerWords = (() => {
     if(e.key==='Backspace'){e.preventDefault();trail.pop();showTrail(true)}
     if(e.key==='Enter' && board.contains(e.target) && trail.length){e.preventDefault();submit()}
   });
+  const reviewMenus={};
+  for(const [filter,first] of [['missed','extension'],['found','sequence']]){
+    const key='review-'+filter;
+    reviewMenus[filter]=makeSortMenu(filter+'Sort',read(key,{}),first,order=>{
+      store(key,order);
+      if(mode==='review'&&activeFilter===filter)review(filter);
+    });
+  }
+  $('sortReview').onclick=()=>$('reviewSettings').showModal();
+  function showOrder(filter,primary,secondary){
+    const grouped=primary.column==='length';
+    const {column,desc}=grouped?secondary:primary;
+    const labels={word:desc?'Z–A':'A–Z',extension:desc?'Extensions last':'Extensions first',
+      sequence:desc?'Last found':'First found','4':'4×4 '+(desc?'↓':'↑'),'5':'5×5 '+(desc?'↓':'↑')};
+    const metric=column==='4'||column==='5';
+    const label=(grouped?'Length '+(primary.desc?'↓':'↑')+' · ':'')+labels[column];
+    $('reviewOrder').textContent=metric&&!grouped?column+'×'+column+' frequency '+(desc?'↓':'↑'):label;
+    $('reviewTitle').textContent='Sort '+filter+' words';
+    $('sortReview').setAttribute('aria-label','Sort '+filter+' words, '+label);
+    $('foundSort').hidden=filter!=='found';
+    $('missedSort').hidden=filter!=='missed';
+    let help='Tap an arrow to reverse the order.';
+    if(metric)help='Percentages show how often a word appeared on 10 million simulated '+column+'×'+column+' boards. A dash means no sightings.';
+    if(column==='extension')help='Extensions add one letter to the start or end of a word you found. Within each group, higher scores come first.';
+    if(column==='sequence')help='See your words in the order you found them. Tap the arrow to start with your last word.';
+    if(grouped)help='Words of the same length are grouped together. '+help;
+    $('reviewHelp').textContent=help;
+  }
+  // The Starter list is ordered by length, then by spelling. Look up only this
+  // board's words instead of allocating another 275,000-entry map on the phone.
+  function wordIndex(list,word){
+    let low=0,high=list.length;
+    while(low<high){
+      const mid=(low+high)>>>1,w=list[mid];
+      if(w.length<word.length||(w.length===word.length&&w<word))low=mid+1;
+      else high=mid;
+    }
+    return low;
+  }
   function highlight(button,word) {
     if(shown)shown.removeAttribute('aria-current');
     shown=button;button.setAttribute('aria-current','true');
-    draw(routeFor(word),true); message(word+'  +'+format(points(word)),'good');
+    draw(routeFor(word),true);
+    message(word,'good');
+    const value=document.createElement('span');
+    value.textContent='+'+format(points(word))+' pts';
+    $('message').append(value);
+    $('message').classList.toggle('compact',word.length>10);
   }
-  function review(filter) {
+  let reviewVersion=0;
+  async function review(filter) {
+    const version=++reviewVersion;
     activeFilter=filter;
-    const list=$('words');
+    const list=$('words'),status=$('reviewStatus');
+    status.hidden=true;
     list.replaceChildren();list.scrollTop=0;
     for(const id of ['found','missed'])$(id).setAttribute('aria-pressed',String(filter===id));
-    const items=[...answers].filter(w=>submitted.has(w)===(activeFilter==='found'));
-    // Give immediate extensions of words the player already noticed priority.
-    const extension=w=>submitted.has(w.slice(1))||submitted.has(w.slice(0,-1));
-    items.sort((a,b)=>Number(extension(b))-Number(extension(a))||b.length-a.length||a.localeCompare(b));
+    const items=filter==='found'?[...submitted]:[...answers].filter(w=>!submitted.has(w));
+    const {primary,secondary}=reviewMenus[filter];
+    showOrder(filter,primary,secondary);
+    if(!items.length){
+      message(filter==='found'?'No words found':'All words found');draw([]);return;
+    }
+    const grouped=primary.column==='length';
+    const {column,desc}=grouped?secondary:primary;
+    const direction=desc?-1:1, lengthDirection=primary.desc?-1:1;
+    const alpha=(a,b)=>a<b?-1:a>b?1:0;
+    let compare=alpha,frequency;
+    if(column==='4'||column==='5'){
+      draw([]);message('Loading rates…');
+      try{
+        const {stats,list:dictionary}=await TrainerWords.rates();
+        if(version!==reviewVersion||mode!=='review')return;
+        const rates=new Map(items.map(w=>[w,stats[column][wordIndex(dictionary,w)]]));
+        compare=(a,b)=>rates.get(a)-rates.get(b);
+        frequency=w=>TrainerWords.percent(rates.get(w),stats.boardsPerSize);
+      }catch{
+        if(version!==reviewVersion||mode!=='review')return;
+        status.textContent='Frequencies unavailable. Showing A–Z until you reconnect and retry.';
+        status.hidden=false;
+        compare=(a,b)=>direction*alpha(a,b);
+      }
+    }
+    if(column==='extension'){
+      const extendsFound=w=>submitted.has(w.slice(1))||submitted.has(w.slice(0,-1));
+      items.sort((a,b)=>direction*(Number(extendsFound(b))-Number(extendsFound(a)))||b.length-a.length||alpha(a,b));
+    }else if(column==='sequence'){
+      if(desc)items.reverse();
+    }else{
+      items.sort((a,b)=>(grouped&&lengthDirection*(a.length-b.length))||direction*compare(a,b)||alpha(a,b));
+    }
     const group=document.createDocumentFragment();
+    let length=0;
     for(const w of items){
-      const b=document.createElement('button'),amount=document.createElement('span');
-      b.textContent=w;amount.textContent=format(points(w));b.append(amount);
+      if(grouped&&length!==w.length){
+        length=w.length;
+        const heading=document.createElement('h3');
+        heading.textContent=length+' letters';group.append(heading);
+      }
+      const b=document.createElement('button'),text=document.createElement('b'),amount=document.createElement('span');
+      b.dataset.word=w;text.textContent=w;
+      amount.textContent=frequency?frequency(w):format(points(w));
+      b.setAttribute('aria-label',w+', '+(frequency?(amount.textContent==='—'?'not seen':amount.textContent):amount.textContent+' points'));
+      if(w.length>8)b.className='long';
+      b.append(text,amount);
       b.onclick=()=>highlight(b,w);group.append(b);
     }
     list.append(group);
-    if(items.length)highlight(list.firstElementChild,items[0]);
-    else {message(filter==='found'?'No words found':'All words found');draw([])}
+    highlight(list.querySelector('button'),items[0]);
   }
   function endRound(){
     if(mode!=='playing')return;
@@ -496,8 +734,8 @@ const TrainerWords = (() => {
   };
   $('sound').onclick=toggleSound;
   document.addEventListener('visibilitychange',()=>{
-    if(document.hidden)pendingNote=null;
-    else {if(audio)unlockAudio();expired()}
+    if(document.hidden)closeAudio();
+    else expired()
   });
   soundSwitch();load(false,true);
   // Keep the Learn controls and script on the same version. Older workers ignore
@@ -529,12 +767,12 @@ const TrainerWords = (() => {
             });
             if(!updated)return retry();
           }
-          $('learnStyle').href='./learn.css?v=5-current';
+          $('learnStyle').href='./learn.css?v=6-current';
         }
       }
     }
     const script=document.createElement('script');
-    script.src='./learn.js?v=5';
+    script.src='./learn.js?v=6';
     script.onload=()=>{if(window.ratesReady)tab.disabled=false;else retry()};
     script.onerror=retry;
     document.head.append(script);

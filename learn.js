@@ -20,15 +20,9 @@
   let odds=get('odds',false);
   for(const select of [min,max])for(let i=3;i<=25;i++)select.add(new Option(i,i));
   min.value=last.min;max.value=last.max;input.value=last.pattern;
-  async function getRates(){
-    const r=await fetch('./frequencies.json');
-    if(!r.ok)throw Error();
-    return r.json();
-  }
   async function loadList(){
     $('results').textContent='Loading…';
-    const [list,stats]=await Promise.all([TrainerWords.words(),getRates()]);
-    if(!stats.boardsPerSize||stats[4].length!==list.length||stats[5].length!==list.length)throw Error();
+    const {list,stats}=await TrainerWords.rates();
     // Record the initial order too, so a later *GG* search survives the upgrade check.
     if(!get('order',null))save('order',{column:initialSize,desc:true});
     data=stats;words=list;search();
@@ -69,8 +63,7 @@
   function displayed(n){
     if(!n)return '—';
     if(odds)return '1 in '+fmt(Math.round(data.boardsPerSize/n));
-    const p=n*100/data.boardsPerSize;
-    return p.toFixed(p>=1?2:p>=.1?3:p>=.01?4:5)+'%';
+    return TrainerWords.percent(n,data.boardsPerSize);
   }
   function details(i){
     detailIndex=i;
@@ -99,54 +92,8 @@
     showLonger(words[detailIndex]);
   };
 
-  // The two lists remember their own sort. Only a length sort needs a second key.
   function sortMenu(id,key,defaultColumn,changed){
-    const box=$(id), longer=id==='longerSort';
-    const restore=get(key,{});
-    const primary=makeRow('Sort by',false);
-    const secondary=makeRow('Then by',true);
-    function makeRow(label,second){
-      const row=$('sortRow').content.firstElementChild.cloneNode(true);
-      const select=row.querySelector('select'), button=row.querySelector('button');
-      const field=second?'thenBy':'column',direction=second?'thenDesc':'desc';
-      select.id=id+(second?'Then':'By');
-      row.querySelector('label').htmlFor=select.id;
-      row.querySelector('label').textContent=label;
-      if(second){
-        select.querySelector('[value="length"]').remove();
-        if(longer)select.add(new Option('Match position','position'),0);
-      }
-      const valid=[...select.options].some(opt=>opt.value===restore[field]);
-      const fallback=second?(longer?'position':'word'):defaultColumn;
-      const column=valid?restore[field]:fallback;
-      const desc=valid&&typeof restore[direction]==='boolean'?restore[direction]:byFrequency(column);
-      const state={row,select,button,column,desc};
-      select.onchange=()=>choose(state,select.value);
-      button.onclick=()=>choose(state,state.column);
-      box.append(row);
-      return state;
-    }
-    function byFrequency(column){return column==='4'||column==='5'}
-    function choose(state,column){
-      state.desc=state.column===column?!state.desc:byFrequency(column);
-      state.column=column;
-      render();
-      save(key,{column:primary.column,desc:primary.desc,thenBy:secondary.column,thenDesc:secondary.desc});
-      changed();
-    }
-    function render(){
-      for(const {select,button,column,desc} of [primary,secondary]){
-        select.value=column;
-        const labels={word:['A–Z','Z–A'],length:['Short','Long'],position:['Early','Late']};
-        const [low,high]=labels[column]||['Low','High'];
-        button.textContent=desc?high+' ↓':low+' ↑';
-        const name=select.selectedOptions[0].textContent;
-        button.setAttribute('aria-label','Reverse '+name+' order, currently '+(desc?'descending':'ascending'));
-      }
-      secondary.row.hidden=primary.column!=='length';
-    }
-    render();
-    return {primary,secondary,select:column=>choose(primary,column)};
+    return makeSortMenu(id,get(key,{}),defaultColumn,order=>{save(key,order);changed()});
   }
   function rank(indices,menu,root=''){
     const {primary,secondary}=menu;

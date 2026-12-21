@@ -82,8 +82,6 @@
 #game[data-mode=playing] .frame[data-trace=good] .tile.chosen{background:linear-gradient(145deg,#deff92,#91d251);color:#153d23}
 #game[data-mode=playing] .frame[data-trace=forming] .tile.chosen{background:linear-gradient(150deg,#fffdf1,#ffeeae);color:#30250e}
 #game[data-mode=playing] .frame[data-trace=forming] polyline{stroke:#ffefaf}
-#game[data-mode=review] #message{font-size:16px;padding:4px 13px}
-#game[data-mode=review] #message.compact{font-size:12px}
 @media(prefers-reduced-motion:no-preference){
  #message.pop{animation:confirmWord .22s ease-out}
  @keyframes confirmWord{0%{transform:scale(.94)}45%{transform:scale(1.065)}100%{transform:scale(1)}}
@@ -131,3 +129,81 @@ html:has(#longer[open]){overflow:hidden}
  .sort-row label,.sort-row select,.sort-row button{font-size:12px}
 }
 @media(max-height:540px){#longer[open]{overflow-y:auto}#longerScroll{min-height:120px}}
+
+/* Keep the full-size playing grid. In review, use the space alongside the path. */
+#game[data-mode=review]:not(.learning){
+ --side:min(46vw,23dvh,205px);display:grid;width:min(92vw,450px);height:100dvh;min-height:460px;
+ grid-template-columns:var(--side) minmax(0,1fr);
+ grid-template-rows:auto calc(var(--side)*.28) calc(var(--side)*.72 - 60px) 44px minmax(0,1fr);
+ gap:8px 14px;justify-items:stretch;align-items:center;justify-content:normal
+}
+.game[data-mode=review] header{grid-area:1/1/2/3;width:100%}
+.game[data-mode=review] .frame{grid-area:2/1/5/2}
+.game[data-mode=review] .hud{grid-area:2/2;width:100%;gap:6px}
+.game[data-mode=review] #timer{display:none}
+.game[data-mode=review] .stat{display:block;flex:1;min-width:0}
+.game[data-mode=review] .stat:last-child{flex:1.35}
+.game[data-mode=review] .stat span{font-size:10px}
+.game[data-mode=review] .stat b{font-size:clamp(18px,5.6vw,25px);white-space:nowrap}
+.game[data-mode=review] .readout{grid-area:3/2;width:100%;height:auto;margin:0}
+#game[data-mode=review] #message{width:100%;font-size:clamp(14px,4.5vw,20px);padding:6px 4px;line-height:1.15}
+#game[data-mode=review] #message span{display:block;font-size:12px;font-weight:650;margin-top:2px}
+#game[data-mode=review] #message.compact{font-size:12px}
+.game[data-mode=review] .tile{cursor:default;opacity:1;-webkit-text-fill-color:currentColor}
+.game[data-mode=review] .tile.chosen[data-index]:after{top:-1px;left:-1px;background:#295830;color:#f6ffcd;min-width:10px;padding:1px;border-radius:4px;text-shadow:none;font:750 8px/1 system-ui}
+.game[data-mode=review] .tile.chosen{font-size:calc(51cqw / var(--n));padding-top:3px;transform:translateY(1px)}
+#sortReview{grid-area:4/2;display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:4px 6px;color:#eaf3de;background:#123c2ac9;border:1px solid #e4ffc35c;border-radius:13px;font:650 12px/1.2 system-ui}
+#sortReview svg{height:18px;width:18px;flex:none;color:#ffdf93}
+#sortReview span{text-align:left}
+#reviewOrder{display:block;color:#ffdf93;font-size:13px}
+#reviewSettings .sort-options{margin:16px 0 12px}
+#reviewStatus{padding:4px 10px;color:#fff4c9;font:600 13px/1.25 system-ui}
+#summary{grid-area:5/1/6/3;display:flex;align-self:stretch;width:100%;min-height:0;flex-direction:column;align-items:center;gap:9px;margin-top:4px}
+#summary .filters{padding:3px;flex:none;width:100%}
+#summary .filters button{font-size:15px;height:37px;padding:0 5px;flex:1}
+#words{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;overflow-y:auto;min-height:0;width:100%;overscroll-behavior:contain;border-radius:16px;background:#0c3429e6;flex:1;padding:5px;scrollbar-width:thin;box-shadow:inset 0 0 0 1px #d7ffce40}
+#words h3{grid-column:1/-1;font-size:13px;color:#ffe6a2;background:#ffffff0d;padding:6px 8px;border-radius:8px;margin:0}
+#words button{display:flex;flex-wrap:wrap;align-content:center;justify-content:space-between;align-items:center;gap:1px 4px;width:100%;min-height:43px;border-bottom:1px solid #ffffff1c;border-radius:7px;padding:4px 8px;font:650 14px/1.15 system-ui;text-align:left;box-shadow:inset 1px 0 #e6f7d310}
+#words button b{max-width:100%;font-weight:720;overflow-wrap:anywhere}
+#words button.long b{font-size:13px}
+#words button[aria-current=true]{background:#c6ef8d;color:#183b23;box-shadow:inset 0 1px #f4ffcf}
+#words button span{white-space:nowrap;font-weight:550;font-size:12px;color:#ffdf9e;text-align:right;font-variant-numeric:tabular-nums}
+#words button[aria-current=true] span{color:#234924}
+#words button:focus-visible{outline-offset:-3px}
+#summary .actions{width:100%;gap:10px}
+#summary .actions button{flex:1;padding:0 5px}
+#volumeControl{display:grid;grid-template-columns:1fr auto;gap:0 12px;align-items:center;margin:14px 0 6px;padding:12px 12px 5px;border:1px solid #e4ffe02e;border-radius:15px;background:#11352777}
+#volumeControl label[for=volumeSlider]{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;font-weight:750;font-size:15px}
+#volumeValue{color:#ffdf93;font-variant-numeric:tabular-nums}
+#volumeSlider{accent-color:#ffd886;width:100%;min-width:0;height:44px;margin:0;touch-action:pan-y}
+#testSound{font-size:14px;min-height:40px;padding:0 12px}
+#mediaOption,#audioStatus{grid-column:1/-1;display:flex;align-items:center;gap:7px;min-height:38px;font:550 13px/1.3 system-ui}
+#mediaOption input{accent-color:#ffd886;width:17px;height:17px;flex:none}
+#audioStatus{color:#ffe1a4}
+@media(max-width:360px),(max-height:635px){
+ #game[data-mode=review]:not(.learning){column-gap:9px;--side:min(45vw,max(134px,23dvh))}
+ #game[data-mode=review] #message{font-size:14px;padding:4px 3px}
+ #reviewOrder{font-size:12px}
+ #sortReview{gap:4px}
+ #words button{font-size:13px;padding:4px 6px}
+ #words button span{font-size:11px}
+ #words button.long b{font-size:12px}
+}
+@media(orientation:landscape) and (max-height:550px){
+ #game[data-mode=review]:not(.learning){
+  --side:min(32vw,44dvh,198px);min-height:300px;width:min(94vw,840px);padding:calc(5px + var(--safe-t)) 0 calc(5px + var(--safe-b));
+  grid-template-columns:minmax(0,37%) minmax(0,1fr);grid-template-rows:auto 1fr auto auto;gap:6px 15px
+ }
+ .game[data-mode=review] header{grid-area:1/1/2/3;width:calc(100% - 155px);max-width:580px;justify-self:start}
+ .game[data-mode=review] .frame{grid-area:2/1;justify-self:center}
+ .game[data-mode=review] .hud{grid-area:3/1}
+ .game[data-mode=review] .stat{display:flex;justify-content:center;align-items:center;gap:4px}
+ .game[data-mode=review] .stat b{font-size:18px}
+ .game[data-mode=review] .readout{grid-area:4/1}
+ #game[data-mode=review] #message{font-size:14px}
+ #game[data-mode=review] #message span{display:inline;font-size:12px;padding-left:6px}
+ #sortReview{grid-area:1/2;justify-self:end;width:145px}
+ #game[data-mode=review] nav.switch button{min-width:clamp(65px,13vw,94px)}
+ #summary{grid-area:2/2/5/3;gap:6px;margin-top:0}
+ #summary .actions button{font-size:14px;min-height:40px}
+}

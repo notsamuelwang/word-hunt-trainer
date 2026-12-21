@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="./icon-180.png">
 <link rel="icon" href="./icon-192.png">
 <link rel="stylesheet" href="./style.css">
-<link rel="stylesheet" href="./learn.css?v=5" id="learnStyle">
+<link rel="stylesheet" href="./learn.css?v=6" id="learnStyle">
 <script src="./boards.js" defer></script>
 <script src="./search.js" defer></script>
 <script src="./app.js" defer></script>
@@ -90,8 +90,13 @@
   <button id="shuffle" class="round" aria-label="New board"><svg><use href="#mix"/></svg></button>
  </div>
  <div id="playing" class="actions" hidden><button id="finish" class="soft">End round</button></div>
+ <button id="sortReview" aria-haspopup="dialog" hidden>
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7l4-4 4 4M8 3v17m4-3 4 4 4-4m-4 4V4"/></svg>
+  <span>Sort <b id="reviewOrder"></b></span>
+ </button>
  <div id="summary" hidden>
   <div class="filters" role="group" aria-label="Review words"><button id="missed" aria-pressed="true">Missed</button><button id="found" aria-pressed="false">Found</button></div>
+  <div id="reviewStatus" role="status" hidden></div>
   <div id="words" aria-label="Review paths"></div>
   <div class="actions"><button class="soft" id="retry"><svg><use href="#again"/></svg>Retry</button><button class="gold" id="next">New board<svg><use href="#forward"/></svg></button></div>
  </div>
@@ -108,6 +113,13 @@
   <button type="button"></button>
  </div>
 </template>
+<dialog id="reviewSettings" aria-labelledby="reviewTitle">
+ <div class="dialog-title"><h2 id="reviewTitle">Sort missed words</h2><button class="round" data-close aria-label="Close sorting"><svg><use href="#close"/></svg></button></div>
+ <div id="missedSort" class="sort-options"></div>
+ <div id="foundSort" class="sort-options"></div>
+ <p id="reviewHelp"></p>
+ <button class="gold wide" data-close>Done</button>
+</dialog>
 <dialog id="dictionary" aria-labelledby="dict-title">
  <div class="dialog-title"><h2 id="dict-title">Learn words</h2><button class="round" data-close aria-label="Close help"><svg><use href="#close"/></svg></button></div>
  <p>Use <b>Sort by</b> to rank the whole list. Choose <b>Word length</b> to group words by length, then choose alphabetical order or board frequency within each group. Tap an arrow to reverse that order.</p>
@@ -148,6 +160,13 @@
 </dialog>
 <dialog id="prefs" aria-labelledby="pref-title">
  <div class="dialog-title"><h2 id="pref-title">Practice settings</h2><button class="round" data-close aria-label="Close settings"><svg><use href="#close"/></svg></button></div>
+ <div id="volumeControl">
+  <label for="volumeSlider">Sound volume <output id="volumeValue" for="volumeSlider"></output></label>
+  <input id="volumeSlider" type="range" min="0" max="100" step="1" value="35">
+  <button id="testSound" class="soft">Test sound</button>
+  <label id="mediaOption" hidden><input type="checkbox" id="playback">Use media playback (may pause music)</label>
+  <div id="audioStatus" role="status" hidden></div>
+ </div>
  <div id="setup">
   <label class="row">Round length<select id="length"><option value="80">1 min 20 sec</option><option value="0">Untimed</option></select></label>
   <label class="row">Board pack<select id="pack"><option value="starter">Starter · 100</option></select></label>
