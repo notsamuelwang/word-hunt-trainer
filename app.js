@@ -529,12 +529,12 @@ const TrainerWords = (() => {
             });
             if(!updated)return retry();
           }
-          $('learnStyle').href='./learn.css?v=4-current';
+          $('learnStyle').href='./learn.css?v=5-current';
         }
       }
     }
     const script=document.createElement('script');
-    script.src='./learn.js?v=4';
+    script.src='./learn.js?v=5';
     script.onload=()=>{if(window.ratesReady)tab.disabled=false;else retry()};
     script.onerror=retry;
     document.head.append(script);

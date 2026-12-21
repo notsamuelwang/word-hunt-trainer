@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="./icon-180.png">
 <link rel="icon" href="./icon-192.png">
 <link rel="stylesheet" href="./style.css">
-<link rel="stylesheet" href="./learn.css?v=4" id="learnStyle">
+<link rel="stylesheet" href="./learn.css?v=5" id="learnStyle">
 <script src="./boards.js" defer></script>
 <script src="./search.js" defer></script>
 <script src="./app.js" defer></script>
@@ -38,7 +38,7 @@
   <button id="sound" class="round" aria-label="Sound" aria-pressed="true"><svg><use href="#volume"/></svg></button>
  </header>
  <section id="learn" aria-label="Learn the dictionary" hidden>
-   <div class="learn-title"><h2>Word frequency</h2><button id="method">How it works</button></div>
+   <div class="learn-title"><h2>Learn words</h2><button id="method">How it works</button></div>
    <div class="query">
     <form id="lookup" role="search">
      <label class="query-box">
@@ -49,6 +49,7 @@
     </form>
     <div class="special"><button data-wild="*"><b>✱</b> Any letters</button><button data-wild="?"><b>?</b> One letter</button></div>
     <div class="lengths"><label for="minimum">Length</label><select aria-label="Minimum letters" id="minimum"></select><span>to</span><select aria-label="Maximum letters" id="maximum"></select></div>
+    <div class="sort-options" id="mainSort"></div>
    </div>
    <div class="result-tools">
     <b id="results" role="status"></b>
@@ -95,12 +96,25 @@
   <div class="actions"><button class="soft" id="retry"><svg><use href="#again"/></svg>Retry</button><button class="gold" id="next">New board<svg><use href="#forward"/></svg></button></div>
  </div>
 </main>
+<template id="sortRow">
+ <div class="sort-row">
+  <label></label>
+  <select>
+   <option value="word">Alphabetical</option>
+   <option value="length">Word length</option>
+   <option value="4">4×4 frequency</option>
+   <option value="5">5×5 frequency</option>
+  </select>
+  <button type="button"></button>
+ </div>
+</template>
 <dialog id="dictionary" aria-labelledby="dict-title">
- <div class="dialog-title"><h2 id="dict-title">Word frequency</h2><button class="round" data-close aria-label="Close help"><svg><use href="#close"/></svg></button></div>
- <p>Tap 4×4 or 5×5 to rank words by how often you can make them on that board size. Tap again to reverse the order. Tap a rate for exact counts.</p>
+ <div class="dialog-title"><h2 id="dict-title">Learn words</h2><button class="round" data-close aria-label="Close help"><svg><use href="#close"/></svg></button></div>
+ <p>Use <b>Sort by</b> to rank the whole list. Choose <b>Word length</b> to group words by length, then choose alphabetical order or board frequency within each group. Tap an arrow to reverse that order.</p>
+ <p>Tap a column heading to sort the whole list by that column. Tap a rate for exact counts.</p>
  <p>We solved 10 million random boards of each size using the Starter dictionary. Each word counts once per board, even if it has several paths. A dash means no sightings in the sample. Rare words have less certain estimates.</p>
  <p>These are estimates for the Simulated boards in Play. Our model uses English letter weights, limits ordinary draws to two copies and adds vowels to boards with fewer than four. It approximates the boards we studied.</p>
- <p>Use <b>*</b> for zero or more letters and <b>?</b> for one. Tap a word to save it. Hold a word to see longer words containing it across the whole Starter dictionary. Each length starts with matches nearest the beginning.</p>
+ <p>Use <b>*</b> for zero or more letters and <b>?</b> for one. Tap a word to save it. Hold a word to see longer words containing it. In that list, <b>Match position</b> sorts by where the highlighted letters first appear.</p>
  <button class="gold wide" data-close>Done</button>
 </dialog>
 <dialog id="details" aria-labelledby="detailWord">
@@ -119,6 +133,7 @@
   <span id="longerCount" role="status"></span>
   <select id="longerLength" aria-label="Filter longer words by length"></select>
  </div>
+ <div class="sort-options" id="longerSort"></div>
  <div id="longerScroll">
   <div id="longerList"></div>
   <button class="soft wide" id="moreLonger" hidden>Show more</button>

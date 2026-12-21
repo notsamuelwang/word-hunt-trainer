@@ -17,7 +17,6 @@
   // Replace the original demo query with the complete ranking on the first upgrade.
   if(!get('order',null)&&last.pattern==='*GG*'&&+last.min===4&&+last.max===6)last={pattern:'',min:3,max:25};
   const initialSize=document.querySelector('[data-size][aria-pressed="true"]')?.dataset.size||'4';
-  let {column,desc}=get('order',{column:initialSize,desc:true});
   let odds=get('odds',false);
   for(const select of [min,max])for(let i=3;i<=25;i++)select.add(new Option(i,i));
   min.value=last.min;max.value=last.max;input.value=last.pattern;
@@ -30,6 +29,8 @@
     $('results').textContent='Loading…';
     const [list,stats]=await Promise.all([TrainerWords.words(),getRates()]);
     if(!stats.boardsPerSize||stats[4].length!==list.length||stats[5].length!==list.length)throw Error();
+    // Record the initial order too, so a later *GG* search survives the upgrade check.
+    if(!get('order',null))save('order',{column:initialSize,desc:true});
     data=stats;words=list;search();
   }
   function changeView(learn){
@@ -98,6 +99,77 @@
     showLonger(words[detailIndex]);
   };
 
+  // The two lists remember their own sort. Only a length sort needs a second key.
+  function sortMenu(id,key,defaultColumn,changed){
+    const box=$(id), longer=id==='longerSort';
+    const restore=get(key,{});
+    const primary=makeRow('Sort by',false);
+    const secondary=makeRow('Then by',true);
+    function makeRow(label,second){
+      const row=$('sortRow').content.firstElementChild.cloneNode(true);
+      const select=row.querySelector('select'), button=row.querySelector('button');
+      const field=second?'thenBy':'column',direction=second?'thenDesc':'desc';
+      select.id=id+(second?'Then':'By');
+      row.querySelector('label').htmlFor=select.id;
+      row.querySelector('label').textContent=label;
+      if(second){
+        select.querySelector('[value="length"]').remove();
+        if(longer)select.add(new Option('Match position','position'),0);
+      }
+      const valid=[...select.options].some(opt=>opt.value===restore[field]);
+      const fallback=second?(longer?'position':'word'):defaultColumn;
+      const column=valid?restore[field]:fallback;
+      const desc=valid&&typeof restore[direction]==='boolean'?restore[direction]:byFrequency(column);
+      const state={row,select,button,column,desc};
+      select.onchange=()=>choose(state,select.value);
+      button.onclick=()=>choose(state,state.column);
+      box.append(row);
+      return state;
+    }
+    function byFrequency(column){return column==='4'||column==='5'}
+    function choose(state,column){
+      state.desc=state.column===column?!state.desc:byFrequency(column);
+      state.column=column;
+      render();
+      save(key,{column:primary.column,desc:primary.desc,thenBy:secondary.column,thenDesc:secondary.desc});
+      changed();
+    }
+    function render(){
+      for(const {select,button,column,desc} of [primary,secondary]){
+        select.value=column;
+        const labels={word:['A–Z','Z–A'],length:['Short','Long'],position:['Early','Late']};
+        const [low,high]=labels[column]||['Low','High'];
+        button.textContent=desc?high+' ↓':low+' ↑';
+        const name=select.selectedOptions[0].textContent;
+        button.setAttribute('aria-label','Reverse '+name+' order, currently '+(desc?'descending':'ascending'));
+      }
+      secondary.row.hidden=primary.column!=='length';
+    }
+    render();
+    return {primary,secondary,select:column=>choose(primary,column)};
+  }
+  function rank(indices,menu,root=''){
+    const {primary,secondary}=menu;
+    const grouped=primary.column==='length';
+    const {column,desc}=grouped?secondary:primary;
+    const direction=desc?-1:1, lengthDirection=primary.desc?-1:1;
+    const alpha=(a,b)=>words[a]<words[b]?-1:words[a]>words[b]?1:0;
+    let compare=alpha;
+    if(column==='position'){
+      compare=(a,b)=>words[a].indexOf(root)-words[b].indexOf(root);
+    }else if(column!=='word'){
+      const counts=data[column];
+      compare=(a,b)=>counts[a]-counts[b];
+    }
+    indices.sort((a,b)=>{
+      if(grouped&&words[a].length!==words[b].length)return lengthDirection*(words[a].length-words[b].length);
+      return direction*compare(a,b)||alpha(a,b);
+    });
+  }
+
+  const mainOrder=sortMenu('mainSort','order',initialSize,()=>{updateSort();search()});
+  const longerOrder=sortMenu('longerSort','longerOrder','length',filterLonger);
+
   // This view always uses the whole dictionary. Leave the original search and scroll untouched.
   const lengthPicker=$('longerLength'), longerList=$('longerList');
   let extensions=[], lengthCounts, selected=[], nextMatch=0;
@@ -106,13 +178,11 @@
     for(let i=0;i<words.length;i++){
       const w=words[i];
       if(w.length<=root.length)continue;
-      const position=w.indexOf(root);
-      if(position===-1)continue;
-      extensions.push({i,word:w,position});
+      if(!w.includes(root))continue;
+      extensions.push(i);
       lengthCounts.set(w.length,(lengthCounts.get(w.length)||0)+1);
     }
-    extensions.sort((a,b)=>a.word.length-b.word.length||a.position-b.position||
-      (a.word<b.word?-1:a.word>b.word?1:0));
+    $('longerSort').hidden=extensions.length<2;
     $('rootWord').textContent=root;
     lengthPicker.replaceChildren(new Option('All lengths',''));
     for(const n of [...lengthCounts.keys()].sort((a,b)=>a-b)){
@@ -125,7 +195,8 @@
   }
   function filterLonger(){
     const length=+lengthPicker.value;
-    selected=length?extensions.filter(item=>item.word.length===length):extensions;
+    selected=length?extensions.filter(i=>words[i].length===length):extensions;
+    rank(selected,longerOrder,$('rootWord').textContent);
     $('longerCount').textContent=selected.length?fmt(selected.length)+(selected.length===1?' word':' words'):'No longer words in Starter.';
     longerList.replaceChildren();nextMatch=0;
     moreLonger();
@@ -134,15 +205,19 @@
   function moreLonger(){
     const root=$('rootWord').textContent;
     const stop=Math.min(nextMatch+120,selected.length);
+    const grouped=longerOrder.primary.column==='length';
+    const metric=(grouped?longerOrder.secondary:longerOrder.primary).column;
     let group=longerList.lastElementChild;
     for(;nextMatch<stop;nextMatch++){
-      const {i,word}=selected[nextMatch],n=word.length;
-      if(!group||selected[nextMatch-1].word.length!==n){
-        const heading=document.createElement('h3'),amount=document.createElement('span');
-        heading.textContent=n+' letters';amount.textContent=fmt(lengthCounts.get(n));
-        heading.append(amount);
+      const i=selected[nextMatch],word=words[i],n=word.length;
+      if(!group||(grouped&&words[selected[nextMatch-1]].length!==n)){
+        if(grouped){
+          const heading=document.createElement('h3'),amount=document.createElement('span');
+          heading.textContent=n+' letters';amount.textContent=fmt(lengthCounts.get(n));
+          heading.append(amount);longerList.append(heading);
+        }
         group=document.createElement('div');
-        longerList.append(heading,group);
+        longerList.append(group);
       }
       const button=document.createElement('button');
       button.setAttribute('aria-label',word+' · frequency details');
@@ -151,6 +226,11 @@
       for(const suffix of parts.slice(1)){
         const mark=document.createElement('mark');mark.textContent=root;
         button.append(mark,suffix);
+      }
+      if(metric==='4'||metric==='5'){
+        const rate=document.createElement('small');
+        rate.textContent=displayed(data[metric][i]);button.append(rate);
+        button.setAttribute('aria-label',word+' on '+metric+'×'+metric+' · '+rate.textContent+' · details');
       }
       button.onclick=()=>details(i);
       group.append(button);
@@ -174,7 +254,7 @@
     const entry=e.target.closest('#rows .entry');
     if(!entry||!e.isPrimary||e.button!==0)return;
     entry.setPointerCapture(e.pointerId);
-    press={id:e.pointerId,x:e.clientX,y:e.clientY,timer:setTimeout(()=>{
+    press={id:e.pointerId,x:e.clientX,y:e.clientY,scroll:window.scrollY,timer:setTimeout(()=>{
       cancelHold();
       if(!entry.isConnected||$('learn').hidden||document.querySelector('dialog[open]'))return;
       ignoreClick=true;
@@ -186,7 +266,11 @@
       cancelHold();ignoreClick=true;
     }
   });
-  for(const name of ['pointerup','pointercancel','lostpointercapture','scroll','visibilitychange']){
+  // A queued scroll event from before pointerdown can arrive after the hold starts.
+  document.addEventListener('scroll',()=>{
+    if(press&&Math.abs(window.scrollY-press.scroll)>3){cancelHold();ignoreClick=true}
+  },{passive:true});
+  for(const name of ['pointerup','pointercancel','lostpointercapture','visibilitychange']){
     document.addEventListener(name,cancelHold);
   }
   window.addEventListener('blur',cancelHold);
@@ -222,7 +306,16 @@
   }
   function page(){
     const stop=Math.min(hits.length,offset+100), block=document.createDocumentFragment();
-    for(;offset<stop;offset++)block.append(rowFor(hits[offset]));
+    for(;offset<stop;offset++){
+      const i=hits[offset];
+      if(mainOrder.primary.column==='length'&&(!offset||words[i].length!==words[hits[offset-1]].length)){
+        const divider=document.createElement('tr'),label=divider.insertCell();
+        label.colSpan=3;label.className='length-label';
+        label.textContent=words[i].length+' letters';
+        block.append(divider);
+      }
+      block.append(rowFor(i));
+    }
     $('rows').append(block);
     $('more').hidden=offset>=hits.length;
     $('more').textContent='Show '+Math.min(100,hits.length-offset)+' more';
@@ -240,7 +333,8 @@
   $('unit').onclick=()=>{odds=!odds;save('odds',odds);unit();redraw(offset)};
   unit();
   function updateSort(){
-    $('rates').dataset.ranked=column;
+    const {column,desc}=mainOrder.primary;
+    $('rates').dataset.ranked=column==='length'?mainOrder.secondary.column:column;
     for(const b of document.querySelectorAll('button[data-sort]')){
       const active=b.dataset.sort===column;
       b.parentElement.setAttribute('aria-sort',active?(desc?'descending':'ascending'):'none');
@@ -250,9 +344,7 @@
   }
   for(const b of document.querySelectorAll('button[data-sort]')){
     b.onclick=()=>{
-      const next=b.dataset.sort;
-      desc=column===next?!desc:next!=='word';
-      column=next;save('order',{column,desc});updateSort();search();
+      mainOrder.select(b.dataset.sort);
       const y=$('matches').getBoundingClientRect().top;
       if(y<0)window.scrollBy(0,y);
     };
@@ -266,15 +358,8 @@
       const match=WordSearch.compile(input.value,+min.value,+max.value);
       highlights=WordSearch.normalize(input.value).split(/[*?]+/).filter(Boolean);
       for(let i=0;i<words.length;i++)if(match(words[i])&&(!starredOnly||stars.has(words[i])))hits.push(i);
-      const alpha=(a,b)=>words[a]<words[b]?-1:words[a]>words[b]?1:0;
-      const sign=desc?-1:1;
-      if(column==='word')hits.sort((a,b)=>sign*alpha(a,b));
-      else {
-        const values=data[column];
-        hits.sort((a,b)=>sign*(values[a]-values[b])||alpha(a,b));
-      }
+      rank(hits,mainOrder);
       save('filter',{pattern:input.value,min:+min.value,max:+max.value});
-      save('order',{column,desc});
       $('results').textContent=fmt(hits.length)+(hits.length===1?' word':' words');
       $('startQuiz').disabled=!hits.length;
       if(!hits.length){empty(starredOnly?'No saved matches. Turn off Saved and tap any word to save it.':'No matches. Try a wider length range or add a wildcard.');return}

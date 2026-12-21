@@ -96,7 +96,7 @@
 #longer .round{flex:none}
 #longerTitle{font-size:16px;overflow-wrap:anywhere}
 #rootWord{display:block;font:800 24px/1.25 system-ui,sans-serif;letter-spacing:.05em;color:#ffdf8f}
-.range-tools{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:11px 0 12px;color:#d6efbf;font-size:15px;min-height:20px}
+.range-tools{display:flex;flex:none;align-items:center;justify-content:space-between;gap:8px;margin:11px 0 12px;color:#d6efbf;font-size:15px;min-height:20px}
 .range-tools select{min-height:42px;padding:6px 9px;border:1px solid #e5f5ab42;color:#fcfdea}
 #longerScroll{overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;border-radius:12px}
 #longerList h3{display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:1;margin:0;background:#123829;color:#e6f3dc;font-size:14px;padding:9px 12px;border-radius:10px}
@@ -108,3 +108,26 @@
 #moreLonger{margin:1px 0 9px}
 html:has(#longer[open]){overflow:hidden}
 @media(max-width:370px){.learn-title h2{font-size:21px}#method{font-size:12px}}
+
+/* Shared sort controls for the main results and the longer-word list. */
+.sort-options{container-type:inline-size}
+#mainSort{margin-top:9px}
+.sort-row{display:grid;grid-template-columns:64px minmax(0,1fr) 78px;gap:8px;align-items:center}
+.sort-row+.sort-row{margin-top:8px}
+.sort-row label{color:#e1efd8;font-size:15px;font-weight:750}
+.sort-row select,.sort-row button{border-radius:11px;min-height:43px;width:100%;max-width:100%;font:650 15px/1.2 system-ui,sans-serif}
+.sort-row select{padding:7px 8px;border:1px solid #8bc17f88;background:#0d3126;color:#fcfdea}
+.sort-row button{color:#ffdf93;background:#0e332997;border:1px solid #fce0a061;font-weight:750}
+#rates td.length-label{padding:10px 12px 8px;color:#ffdf93;font-weight:740;background:#ffffff0a;text-align:left}
+#longerSort{margin-bottom:12px;flex:none}
+#longerList small{display:block;margin-top:4px;color:#ffdf93;font-size:12px;font-weight:640}
+@container(max-width:310px){
+ .sort-row{grid-template-columns:56px minmax(0,1fr) 68px;gap:5px}
+ .sort-row label,.sort-row select,.sort-row button{font-size:13px}
+ .sort-row select{padding-inline:5px}
+}
+@container(max-width:265px){
+ .sort-row{grid-template-columns:52px minmax(0,1fr) 60px;gap:4px}
+ .sort-row label,.sort-row select,.sort-row button{font-size:12px}
+}
+@media(max-height:540px){#longer[open]{overflow-y:auto}#longerScroll{min-height:120px}}
