@@ -223,3 +223,51 @@ html:has(#longer[open]){overflow:hidden}
 #words h3.section-start{color:#fff3c7;background:#355d3d}
 #words h3.section-start:not(:first-child){border-top-width:4px}
 #longerList div+h3{border-radius:0 0 9px 9px}
+
+/* History uses the same controls and colors as Play and Learn. */
+#game nav.switch{flex:1;max-width:250px;margin-inline:auto;min-width:0}
+#game header>.round{flex:none}
+#game nav.switch button,#game[data-mode=review] nav.switch button{min-width:0;flex:1;font-size:clamp(13px,3.7vw,16px)}
+#game nav.switch #historyTab{flex:1.2}
+#game[data-mode=ready]:not(.learning) header{width:min(92vw,454px)}
+#message .prior-best{display:block;font-size:13px;color:#ffe499;line-height:1.4}
+#message.compact:has(.prior-best){padding:0}
+#boardScores{width:100%;margin:-4px 0;font-size:13px;color:#ffe8a5;background:#10392c99;padding:6px 4px;border-radius:12px;line-height:1.2}
+#historyDialog[open]{width:min(94vw,455px);height:min(86dvh,760px);display:flex;flex-direction:column;gap:12px;padding:clamp(14px,4.3vw,21px);overflow:hidden}
+#historyBack svg{transform:rotate(180deg)}
+#historyOverview,#boardHistory{display:flex;flex-direction:column;min-height:0;gap:12px;flex:1}
+#historyWarning{font-size:13px;color:#ffe39d}
+.history-tools{display:flex;align-items:center;justify-content:space-between;gap:5px;font-size:14px;font-weight:750;color:#def1cf}
+#historySize{font-size:15px}
+#historyScroll,#attemptList{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+#historyList,#attemptList{display:flex;flex-direction:column;gap:9px}
+#historyOverview>small{font-size:12px;text-align:center;color:#cfe7c8}
+#emptyHistory{margin:15% auto;max-width:240px;line-height:1.5;text-align:center;color:#e9f3d7}
+#moreBoards{margin-top:10px}
+.history-entry,.attempt,#boardOverview{display:flex;align-items:center;gap:clamp(9px,3.2vw,16px);width:100%;text-align:left}
+.history-entry,.attempt{background:#0d3329a8;border:1px solid #a7df9d42;border-radius:17px;padding:11px;flex:none}
+.history-entry:focus-visible,.attempt:focus-visible{outline-offset:-3px}
+.history-meta{display:flex;flex-direction:column;gap:4px;min-width:0;line-height:1.23;font-size:13px;font-weight:620;color:#edf8df;font-variant-numeric:tabular-nums}
+.history-meta small,.history-meta time{font-size:12px;font-weight:650;color:#bedeb8}
+.history-meta strong{font-size:20px;color:#ffe2a1;font-weight:850}
+.chevron,.see-round{margin-left:auto;color:#ffdf95;font-size:25px}
+.mini-board{--mini:clamp(75px,23vw,99px);width:var(--mini);height:var(--mini);flex:none;display:grid;grid-template-columns:repeat(var(--cells),1fr);grid-auto-rows:1fr;gap:2px}
+.mini-board span{display:grid;place-items:center;line-height:1;font-size:calc(var(--mini) / var(--cells) * .62);font-weight:850;color:#432e1b;background:linear-gradient(#ffedc2,#f4c87f);border-radius:20%;box-shadow:inset 0 -1px #a96d32}
+#boardOverview .mini-board{--mini:clamp(100px,31vw,132px)}
+#boardOverview .history-meta strong{font-size:clamp(20px,5.7vw,26px)}
+#attemptCount{margin:6px 0 0;font-size:16px}
+.attempt{padding:12px 14px;gap:5px}
+.see-round{font-size:14px;white-space:nowrap}
+@media(max-width:360px){
+ .history-entry,.attempt{padding:9px}
+ .history-meta{font-size:12px}
+ .history-tools,.see-round{font-size:13px}
+}
+@media(max-height:560px) and (orientation:landscape){
+ #game[data-mode=ready]:not(.learning) header{width:100%}
+ #game[data-mode=ready] nav.switch button{font-size:12px}
+ #historyDialog[open]{height:94dvh;max-height:94dvh;padding:12px}
+ #boardHistory{overflow:auto;display:block}
+ #boardOverview .mini-board{--mini:82px}
+ #replayBoard,#attemptList{margin-top:8px}
+}

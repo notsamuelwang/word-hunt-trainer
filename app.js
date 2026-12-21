@@ -164,18 +164,190 @@ function makeSortMenu(id,restore,defaultColumn,changed){
   // Older board packs included suggested answers. Only trust their layouts.
   const storedBoards=read('personal',[]);
   let personal=Array.isArray(storedBoards)?storedBoards.filter(b=>/^([A-Z]{16}|[A-Z]{25})$/.test(b?.grid)).map(({grid})=>({grid})):[];
-  const savedPack=read('pack','starter');
-  let pack=savedPack==='simulated'?'simulated':(savedPack==='personal'&&personal.length?'personal':'starter');
+  // Old installs defaulted to the finite pack. Start everyone on fresh boards
+  // unless they explicitly choose a fixed source after this upgrade.
+  const savedPack=read('source-v8','simulated');
+  let pack=savedPack==='starter'?'starter':savedPack==='personal'&&personal.length?'personal':'simulated';
   let dictionaryWords,loadToken=0;
   let size = read('size',4) === 5 ? 5 : 4, duration = read('duration',80) === 0 ? 0 : 80;
+  let preferredDuration=duration;
   let sound = read('sound',true), audio, pendingNote;
   let mediaMode = false;
-  let mode, layout, pool, answers, tiles, trail, total, submitted, deadline, tick, notice;
-  let drag = null, activeFilter, shown, queue = [];
+  let mode, layout, startedAt, answers, tiles, trail, total, submitted, deadline, tick, notice;
+  let drag = null, activeFilter, shown;
   const format = number => number.toLocaleString('en-US');
   const points = word => word.length >= 6 ? word.length * 400 - 1000 : [0,0,0,100,400,800][word.length];
   const adjacent = (a,b,n=size) => Math.max(Math.abs(a%n-b%n),Math.abs(Math.floor(a/n)-Math.floor(b/n)))===1;
-  const recordKey = () => ['record',size,duration,pack].join('-');
+  const recordKey = (source=pack) => ['record',size,duration,source].join('-');
+
+  // The complete grid identifies a board. Keep attempts separate, including ties
+  // and zero scores. Derive missed words from Starter, never from stored answers.
+  const rounds=new Map();
+  function savedList(key){
+    const list=read(key,[]);
+    return Array.isArray(list)?list:[];
+  }
+  const recent=savedList('recent-boards');
+  const seen=new Set([...starter.map(b=>b.grid),...recent]);
+  let historyDb,historyVolatile=false;
+  function indexRound(round){
+    const grid=round.grid;
+    if(!/^([A-Z]{16}|[A-Z]{25})$/.test(grid)||!Array.isArray(round.found)||!Number.isFinite(round.at))return;
+    if(!rounds.has(grid))rounds.set(grid,[]);
+    rounds.get(grid).push(round);
+    seen.add(grid);
+  }
+  function openHistory(){
+    return new Promise((resolve,reject)=>{
+      const req=indexedDB.open(namespace+'history',1);
+      req.onupgradeneeded=()=>req.result.createObjectStore('rounds',{autoIncrement:true});
+      req.onerror=req.onblocked=()=>reject();
+      req.onsuccess=()=>{
+        const db=req.result;
+        db.onversionchange=()=>{db.close();historyDb=null};
+        try{
+          const rows=db.transaction('rounds').objectStore('rounds').getAll();
+          rows.onsuccess=()=>{historyDb=db;resolve(rows.result)};
+          rows.onerror=()=>reject();
+        }catch{reject()}
+      };
+    });
+  }
+  async function readHistory(){
+    let persisted=[];
+    try{persisted=await openHistory()}catch{}
+    const fallback=savedList('round-backup');
+    for(const r of persisted.concat(fallback).filter(Boolean).sort((a,b)=>a.at-b.at))indexRound(r);
+    $('historyTab').disabled=false;
+  }
+  function saveRound(round){
+    indexRound(round);
+    function fallback(){
+      const previous=savedList('round-backup');
+      if(!store('round-backup',[...previous,round])){
+        historyVolatile=true;
+        $('historyWarning').hidden=false;
+        $('historyWarning').textContent='Storage unavailable. New scores may only last until you close this page.';
+        if(mode==='review')updateBoardScores();
+      }
+    }
+    if(!historyDb){fallback();return}
+    try{
+      const tx=historyDb.transaction('rounds','readwrite');
+      tx.objectStore('rounds').add(round);
+      tx.onabort=fallback;
+    }catch{fallback()}
+  }
+  const attemptsFor=grid=>rounds.get(grid)||[];
+  const bestScore=attempts=>attempts.reduce((best,r)=>Math.max(best,r.score),0);
+  const playCount=n=>format(n)+(n===1?' play':' plays');
+  const modeLabel=r=>r.duration?'Timed':'Untimed';
+  const formatDate=new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+  function element(tag,text,cls){
+    const node=document.createElement(tag);
+    if(cls)node.className=cls;
+    if(text!==undefined)node.textContent=text;
+    return node;
+  }
+  function miniBoard(grid){
+    const preview=element('div',undefined,'mini-board');
+    preview.style.setProperty('--cells',Math.sqrt(grid.length));
+    preview.setAttribute('aria-hidden','true');
+    for(const letter of grid)preview.append(element('span',letter));
+    return preview;
+  }
+  let historyGroups=[],historyOffset=0,lastHistoryScroll=0,shownRound;
+  function historyPage(){
+    const stop=Math.min(historyGroups.length,historyOffset+25);
+    const fragment=document.createDocumentFragment();
+    for(;historyOffset<stop;historyOffset++){
+      const list=historyGroups[historyOffset],r=list.at(-1),n=Math.sqrt(r.grid.length);
+      const button=element('button',undefined,'history-entry');
+      const meta=element('span',undefined,'history-meta');
+      meta.append(element('small',n+'×'+n+' · '+playCount(list.length)),
+        element('strong',format(r.score)+' pts'),element('span','Best '+format(bestScore(list))+' · '+r.found.length+' found'),
+        element('time',formatDate.format(r.at)));
+      const arrow=element('span','›','chevron');arrow.setAttribute('aria-hidden','true');
+      button.append(miniBoard(r.grid),meta,arrow);
+      button.onclick=()=>{lastHistoryScroll=$('historyScroll').scrollTop;showAttempts(r.grid)};
+      fragment.append(button);
+    }
+    $('historyList').append(fragment);
+    $('moreBoards').hidden=historyOffset>=historyGroups.length;
+  }
+  function showHistory(back=false){
+    $('historyTitle').textContent='History';
+    $('historyBack').hidden=$('boardHistory').hidden=true;
+    $('historyOverview').hidden=false;
+    if(!$('historyDialog').open)$('historyDialog').showModal();
+    const restore=back?historyOffset:0;
+    const n=Number($('historySize').value);
+    historyGroups=[...rounds.values()].filter(list=>!n||list[0].grid.length===n*n)
+      .sort((a,b)=>b.at(-1).at-a.at(-1).at);
+    const count=historyGroups.length;
+    $('historyCount').textContent=format(count)+(count===1?' board':' boards')+' · '+playCount(historyGroups.reduce((sum,list)=>sum+list.length,0));
+    $('emptyHistory').hidden=count!==0;
+    $('emptyHistory').textContent=n?'No '+n+'×'+n+' rounds yet.':'Finish a round to see your score, review words and replay that board here.';
+    $('historyList').replaceChildren();historyOffset=0;historyPage();
+    while(historyOffset<Math.min(restore,count))historyPage();
+    $('historyScroll').scrollTop=back?lastHistoryScroll:0;
+    if(back)$('historySize').focus({preventScroll:true});
+  }
+  function showAttempts(grid){
+    const attempts=attemptsFor(grid),latest=attempts.at(-1),n=Math.sqrt(grid.length);
+    if(!latest)return;
+    $('historyTitle').textContent='Board history';
+    $('historyOverview').hidden=true;
+    $('historyBack').hidden=$('boardHistory').hidden=false;
+    if(!$('historyDialog').open)$('historyDialog').showModal();
+    const stats=element('div',undefined,'history-meta');
+    stats.append(element('small',n+'×'+n+' · '+playCount(attempts.length)),
+      element('strong','Best '+format(bestScore(attempts))+' pts'),element('span','Last score '+format(latest.score)),
+      element('span',format(latest.possible)+' possible words'));
+    $('boardOverview').replaceChildren(miniBoard(grid),stats);
+    $('replayBoard').textContent='Replay board · '+(latest.duration?'1:20':'Untimed');
+    $('replayBoard').onclick=()=>openRound(latest,false);
+    $('attemptCount').textContent='Past scores';
+    const entries=document.createDocumentFragment();
+    for(let i=attempts.length-1;i>=0;i--){
+      const r=attempts[i],button=element('button',undefined,'attempt');
+      const info=element('span',undefined,'history-meta');
+      info.append(element('small','#'+(i+1)+' · '+formatDate.format(r.at)),element('strong',format(r.score)+' pts'),
+        element('span',format(r.found.length)+' found · '+modeLabel(r)+' · '+Math.floor(r.seconds/60)+':'+String(r.seconds%60).padStart(2,'0')));
+      button.append(info,element('span','Review ›','see-round'));
+      button.onclick=()=>openRound(r,true);
+      entries.append(button);
+    }
+    $('attemptList').replaceChildren(entries);$('attemptList').scrollTop=0;
+    $('historyBack').focus({preventScroll:true});
+  }
+  function openRound(round,reviewOnly){
+    $('historyDialog').close();
+    if(stage.classList.contains('learning'))$('playTab').click();
+    load(false,{round,reviewOnly});
+  }
+  $('historyTab').onclick=()=>{
+    if(mode==='playing')return;
+    lastHistoryScroll=0;$('historySize').value='0';showHistory();
+  };
+  $('historyBack').onclick=()=>showHistory(true);
+  $('historySize').onchange=()=>showHistory();
+  $('moreBoards').onclick=historyPage;
+  $('boardScores').onclick=()=>{
+    lastHistoryScroll=historyOffset=0;
+    $('historySize').value='0';
+    showAttempts(layout.grid);
+  };
+  function updateBoardScores(archive=false){
+    const button=$('boardScores'),attempts=attemptsFor(layout.grid);
+    button.hidden=!archive&&attempts.length<=1&&!historyVolatile;
+    if(!button.hidden){
+      const play=attempts.indexOf(shownRound)+1;
+      const prefix=historyVolatile?'Session only · ':archive?'History · ':'';
+      button.textContent=prefix+'Play '+play+' of '+attempts.length+' · Best '+format(bestScore(attempts))+' · Scores ›';
+    }
+  }
+
 
   function routeFor(word, grid=layout.grid) {
     const n = Math.sqrt(grid.length), path = [];
@@ -407,8 +579,9 @@ function makeSortMenu(id,restore,defaultColumn,changed){
   }
   function begin() {
     if(mode!=='ready')return;
-    setMode('playing');store('visited-'+size,true);
-    deadline = Date.now() + duration*1000;
+    setMode('playing');
+    startedAt=Date.now();
+    deadline = startedAt + duration*1000;
     if(duration)tick = setInterval(expired,100);
   }
   function draw(path,numbered=false) {
@@ -421,45 +594,67 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     line.setAttribute('points',path.map(i=>[(i%size+.5)*100/size,(Math.floor(i/size)+.5)*100/size].join(',')).join(' '));
   }
   function tapControls(visible) { $('clear').hidden = $('submit').hidden = !visible; }
-  function choose() {
-    if(pack==='simulated')return {grid:TrainerWords.generate(size)};
-    if(!queue.length) {
-      queue=[...pool];
-      for(let i=queue.length-1;i>0;i--) {
-        const j=Math.floor(Math.random()*(i+1));
-        [queue[i],queue[j]]=[queue[j],queue[i]];
-      }
-      if(queue[0]===layout && queue.length>1)queue.reverse();
+  function choose(source){
+    let choice;
+    if(source==='simulated'){
+      let grid;
+      do {grid=TrainerWords.generate(size)} while(seen.has(grid));
+      choice={grid};
+    }else{
+      // Rotate through fixed layouts, including across page reloads.
+      const pool=(source==='personal'?personal:starter).filter(b=>b.grid.length===size*size);
+      const key='next-'+source+'-'+size;
+      let index=Number(read(key,0))%pool.length;
+      if(pool[index].grid===layout?.grid&&pool.length>1)index=(index+1)%pool.length;
+      choice=pool[index];
+      store(key,(index+1)%pool.length);
     }
-    return queue.shift();
+    seen.add(choice.grid);
+    recent.push(choice.grid);
+    if(recent.length>200)recent.shift();
+    store('recent-boards',recent);
+    return {...choice,source};
   }
-  function load(retry=false,fresh=false) {
+  function syncSize(){
+    for(const b of document.querySelectorAll('[data-size]'))b.setAttribute('aria-pressed',String(Number(b.dataset.size)===size));
+  }
+  async function load(retry=false,{round,reviewOnly=false}={}) {
     clearInterval(tick);drag=null;
     const token=++loadToken;
-    if(pack!=='starter' && !dictionaryWords){
-      board.inert=true;
+    const target=round||(retry?layout:null);
+    const source=target?.source||pack;
+    const fixed=source==='starter'&&target?starter.find(b=>b.grid===target.grid):null;
+    board.inert=true;
+    let offline=false;
+    if((source!=='starter'||(target&&!fixed))&&!dictionaryWords){
       message('Loading words…');
-      TrainerWords.words().then(list=>{
-        if(token!==loadToken)return;
-        dictionaryWords=list;load(false,true);
-      }).catch(()=>{
-        if(token!==loadToken)return;
-        pack='starter';load(false,true);settings();
-        message('Starter board · offline');
-      });
-      return;
+      try{dictionaryWords=await TrainerWords.words()}
+      catch{offline=true}
     }
+    await historyReady;
+    if(token!==loadToken)return;
     board.inert=false;
-    if(fresh || !pool) {
-      pool=(pack==='personal'?personal:starter).filter(b=>b.grid.length===size*size);
-      queue=[];
-      if(!retry) {
-        layout=pool[0];
-        if(pack==='starter' && !read('visited-'+size,false)) queue=[layout];
-      }
+    if(!offline&&!historyVolatile)$('historyWarning').hidden=true;
+    if(offline&&round){
+      $('historyWarning').hidden=false;
+      $('historyWarning').textContent='Reconnect to load the Starter dictionary, then try this board again.';
+      showAttempts(round.grid);
+      if(layout)return;
     }
-    if(!retry)layout=choose();
-    submitted=new Set(); total=0; trail=[]; tiles=[]; answers=pack==='starter'?new Set(layout.answers.split(' ')):TrainerWords.solve(layout.grid,dictionaryWords);
+    if(offline){
+      layout=choose('starter');
+      reviewOnly=false;
+    }else if(round){
+      size=Math.sqrt(round.grid.length);
+      duration=round.duration;
+      layout={grid:round.grid,source,answers:fixed?.answers};
+    }else if(!target){
+      duration=preferredDuration;
+      layout=choose(source);
+    }
+    answers=layout.answers?new Set(layout.answers.split(' ')):TrainerWords.solve(layout.grid,dictionaryWords);
+    submitted=new Set(reviewOnly?round.found.filter(w=>answers.has(w)):[]);
+    total=reviewOnly?round.score:0; trail=[]; tiles=[];
     board.replaceChildren($('route'));
     board.parentElement.style.setProperty('--n',size);
     $('route').setAttribute('viewBox','0 0 100 100');
@@ -474,9 +669,17 @@ function makeSortMenu(id,restore,defaultColumn,changed){
       tile.addEventListener('click',e=>{if(!e.detail && mode!=='review' && !expired()){begin();tap(i)}});
       board.append(tile); tiles.push(tile);
     });
-    for(const b of document.querySelectorAll('[data-size]'))b.setAttribute('aria-pressed',String(Number(b.dataset.size)===size));
+    syncSize();
     setMode('ready'); counters(); clock(duration*1000); draw([]);tapControls(false);
-    message('Swipe to start');
+    const prior=attemptsFor(layout.grid);
+    if(reviewOnly){
+      showReview(round,true);
+    }else if(offline){
+      message('Offline · fixed board');
+    }else if(prior.length){
+      message('Swipe to replay');
+      $('message').append(element('span',playCount(prior.length)+' · Best '+format(bestScore(prior)),'prior-best'));
+    }else message('Swipe to start');
     window.scrollTo(0,0);
   }
   const spelled = () => trail.map(i=>layout.grid[i]).join('');
@@ -716,8 +919,21 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     if(mode!=='playing')return;
     clearInterval(tick); clearTimeout(notice);drag=null;trail=[];tapControls(false);
     for(const d of document.querySelectorAll('dialog[open]'))d.close();
-    setMode('review');tone(418,.4);
-    if(total>read(recordKey(),0))store(recordKey(),total);
+    const elapsed=Math.max(0,Math.round((Date.now()-startedAt)/1000));
+    const round={
+      grid:layout.grid,at:Date.now(),duration,seconds:duration?Math.min(duration,elapsed):elapsed,
+      found:[...submitted],score:total,possible:answers.size,source:layout.source
+    };
+    saveRound(round);
+    const key=recordKey(layout.source);
+    if(total>read(key,0))store(key,total);
+    showReview(round);
+    tone(418,.4);
+  }
+  function showReview(round,archive=false){
+    shownRound=round;
+    setMode('review');
+    updateBoardScores(archive);
     $('found').textContent='Found · '+submitted.size;
     $('missed').textContent='Missed · '+(answers.size-submitted.size);
     review(submitted.size===answers.size?'found':'missed');
@@ -730,7 +946,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
   for(const b of document.querySelectorAll('[data-close]'))b.onclick=()=>b.closest('dialog').close();
   for(const b of document.querySelectorAll('[data-size]'))b.onclick=()=>{
     if(size===Number(b.dataset.size))return;
-    size=Number(b.dataset.size);store('size',size);load(false,true);
+    size=Number(b.dataset.size);store('size',size);load();
   };
   function record(){
     $('record').textContent=size+'×'+size+(duration?' timed':' untimed')+' best';
@@ -740,20 +956,22 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     $('setup').hidden=mode==='playing';
     $('locked').hidden=mode!=='playing';
     $('length').value=duration;
-    $('pack').replaceChildren(new Option('Starter · '+starter.length,'starter'));
-    $('pack').add(new Option('Simulated','simulated'));
+    $('pack').replaceChildren(new Option('Fresh boards','simulated'),new Option('Fixed · '+starter.length,'starter'));
     if(personal.length)$('pack').add(new Option('Mine · '+personal.length,'personal'));
-    $('pack').value=pack;
+    $('pack').value=pack;packNote();
     record();
   }
   $('settings').onclick=()=>{if(stage.classList.contains('learning')){$('dictionary').showModal();return}settings();$('prefs').showModal()};
   $('length').onchange=()=>{
-    duration=Number($('length').value);store('duration',duration);
+    duration=preferredDuration=Number($('length').value);store('duration',duration);
     load(true);record();
   };
+  function packNote(){
+    $('packnote').textContent=(pack==='simulated'?'Fresh boards are generated on your device.':'This pack has a fixed set of boards that will repeat.')+' Every board uses the Starter dictionary.';
+  }
   function changePack(){
-    pack=$('pack').value;store('pack',pack);
-    load(false,true);record();
+    pack=$('pack').value;store('source-v8',pack);packNote();
+    load();record();
   }
   $('pack').onchange=changePack;
   $('import').onclick=()=>$('file').click();
@@ -769,6 +987,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
       });
       if(![16,25].every(len=>clean.some(b=>b.grid.length===len)))throw Error();
       personal=clean;
+      for(const n of [4,5])store('next-personal-'+n,0);
       const persisted=store('personal',personal);
       settings();$('pack').value='personal';changePack();
       $('packnote').textContent=clean.length+' layouts · Starter words. '+(persisted?'Saved on this device.':'Storage unavailable. This session only.');
@@ -779,7 +998,8 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     if(document.hidden)closeAudio();
     else expired()
   });
-  soundSwitch();load(false,true);
+  const historyReady=readHistory();
+  soundSwitch();syncSize();load();
   // Keep the Learn controls and script on the same version. Older workers ignore
   // query strings and serve their cached script until the new worker takes over.
   async function startLearn(){
@@ -809,12 +1029,12 @@ function makeSortMenu(id,restore,defaultColumn,changed){
             });
             if(!updated)return retry();
           }
-          $('learnStyle').href='./learn.css?v=7-current';
+          $('learnStyle').href='./learn.css?v=8-current';
         }
       }
     }
     const script=document.createElement('script');
-    script.src='./learn.js?v=7';
+    script.src='./learn.js?v=8';
     script.onload=()=>{if(window.ratesReady)tab.disabled=false;else retry()};
     script.onerror=retry;
     document.head.append(script);

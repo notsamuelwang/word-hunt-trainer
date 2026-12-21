@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="./icon-180.png">
 <link rel="icon" href="./icon-192.png">
 <link rel="stylesheet" href="./style.css">
-<link rel="stylesheet" href="./learn.css?v=7" id="learnStyle">
+<link rel="stylesheet" href="./learn.css?v=8" id="learnStyle">
 <script src="./boards.js" defer></script>
 <script src="./search.js" defer></script>
 <script src="./app.js" defer></script>
@@ -34,6 +34,7 @@
   <nav class="switch" aria-label="Practice mode">
    <button id="playTab" aria-pressed="true">Play</button>
    <button id="learnTab" aria-pressed="false">Learn</button>
+   <button id="historyTab" aria-haspopup="dialog" disabled>History</button>
   </nav>
   <button id="sound" class="round" aria-label="Sound" aria-pressed="true"><svg><use href="#volume"/></svg></button>
  </header>
@@ -96,6 +97,7 @@
  </button>
  <div id="summary" hidden>
   <div class="filters" role="group" aria-label="Review words"><button id="missed" aria-pressed="true">Missed</button><button id="found" aria-pressed="false">Found</button></div>
+  <button id="boardScores" hidden></button>
   <div id="reviewStatus" role="status" hidden></div>
   <div id="words" aria-label="Review paths"></div>
   <div class="actions"><button class="soft" id="retry"><svg><use href="#again"/></svg>Retry</button><button class="gold" id="next">New board<svg><use href="#forward"/></svg></button></div>
@@ -113,6 +115,34 @@
   <button type="button"></button>
  </div>
 </template>
+<dialog id="historyDialog" aria-labelledby="historyTitle">
+ <div class="dialog-title">
+  <button id="historyBack" class="round" aria-label="Back to all boards" hidden><svg><use href="#forward"/></svg></button>
+  <h2 id="historyTitle">History</h2>
+  <button class="round" data-close aria-label="Close history"><svg><use href="#close"/></svg></button>
+ </div>
+ <div id="historyWarning" role="status" hidden>Storage unavailable. New scores may only last until you close this page.</div>
+ <div id="historyOverview">
+  <div class="history-tools">
+   <span id="historyCount"></span>
+   <select id="historySize" aria-label="Filter history by board size">
+    <option value="0">All sizes</option><option value="4">4×4</option><option value="5">5×5</option>
+   </select>
+  </div>
+  <div id="historyScroll">
+   <div id="historyList"></div>
+   <button class="soft wide" id="moreBoards" hidden>Show more boards</button>
+   <div id="emptyHistory" hidden></div>
+  </div>
+  <small>Completed rounds are saved in this browser on this device.</small>
+ </div>
+ <div id="boardHistory" hidden>
+  <div id="boardOverview"></div>
+  <button class="gold wide" id="replayBoard">Replay board</button>
+  <h3 id="attemptCount"></h3>
+  <div id="attemptList" aria-label="Past scores"></div>
+ </div>
+</dialog>
 <dialog id="reviewSettings" aria-labelledby="reviewTitle">
  <div class="dialog-title"><h2 id="reviewTitle">Sort missed words</h2><button class="round" data-close aria-label="Close sorting"><svg><use href="#close"/></svg></button></div>
  <fieldset id="extensionOptions" aria-describedby="extensionHelp">
@@ -134,7 +164,7 @@
  <p>Use <b>Sort by</b> to rank the whole list. Choose <b>Word length</b> to group words by length, then choose alphabetical order or board frequency within each group. Tap an arrow to reverse that order.</p>
  <p>Tap a column heading to sort the whole list by that column. Tap a rate for exact counts.</p>
  <p>We solved 10 million random boards of each size using the Starter dictionary. Each word counts once per board, even if it has several paths. A dash means no sightings in the sample. Rare words have less certain estimates.</p>
- <p>These are estimates for the Simulated boards in Play. Our model uses English letter weights, limits ordinary draws to two copies and adds vowels to boards with fewer than four. It approximates the boards we studied.</p>
+ <p>These are estimates for fresh boards in Play. Our model uses English letter weights, limits ordinary draws to two copies and adds vowels to boards with fewer than four. It approximates the boards we studied.</p>
  <p>Use <b>*</b> for zero or more letters and <b>?</b> for one. Tap a word to save it. Hold a word to see longer words containing it. In that list, <b>Match position</b> sorts by where the highlighted letters first appear.</p>
  <button class="gold wide" data-close>Done</button>
 </dialog>
@@ -178,16 +208,16 @@
  </div>
  <div id="setup">
   <label class="row">Round length<select id="length"><option value="80">1 min 20 sec</option><option value="0">Untimed</option></select></label>
-  <label class="row">Board pack<select id="pack"><option value="starter">Starter · 100</option></select></label>
+  <label class="row">Board source<select id="pack"><option value="simulated">Fresh boards</option></select></label>
   <button class="import" id="import">Import board layouts</button>
   <input type="file" id="file" accept=".json,application/json" hidden>
-  <p id="packnote" role="status">Board imports use only the letters. All boards use the Starter dictionary.</p>
+  <p id="packnote" role="status">Fresh boards are generated on your device. Every board uses the Starter dictionary.</p>
  </div>
  <p id="locked" hidden>Finish this round to change the timer or board pack. The clock keeps running.</p>
  <div class="personal"><span id="record"></span><strong id="best"></strong></div>
  <p id="help">Swipe across adjacent tiles in any direction. Lift to submit. Or tap tiles and press the check mark. Drag back one tile to undo.</p>
  <p>Use each tile once per word. Three letters score 100 points, four score 400, five score 800 and six score 1,400. Each extra letter adds 400.</p>
- <p>Simulated boards use the same model as Learn. Word lists may differ from other games. <a href="./WORDS-LICENSE.txt" target="_blank" rel="noopener">Word list credits</a></p>
+ <p>Fresh boards use the same model as Learn. Word lists may differ from other games. <a href="./WORDS-LICENSE.txt" target="_blank" rel="noopener">Word list credits</a></p>
  <button class="gold wide" data-close>Done</button>
 </dialog>
 <dialog id="confirm" aria-labelledby="confirm-title">
