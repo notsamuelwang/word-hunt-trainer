@@ -329,7 +329,7 @@
     quizWords=new Set(hits.map(i=>words[i]));goal=Math.min(5,hits.length);guesses=new Set();
     $('prompt').textContent=WordSearch.normalize(input.value)||'Any word';
     const range=min.value===max.value?min.value:min.value+'–'+max.value;
-    $('challenge').textContent='Name '+goal+(starredOnly?' saved':'')+(goal===1?' word':' words')+' with '+range+' letters matching';
+    $('quizChallenge').textContent='Name '+goal+(starredOnly?' saved':'')+(goal===1?' word':' words')+' with '+range+' letters matching';
     $('guesses').replaceChildren();$('guess').value='';$('answer').textContent='0 of '+goal;
     $('recall').hidden=false;$('quiz').showModal();$('guess').focus();
   };

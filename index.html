@@ -11,9 +11,10 @@
 <link rel="apple-touch-icon" href="./icon-180.png">
 <link rel="icon" href="./icon-192.png">
 <link rel="stylesheet" href="./style.css">
-<link rel="stylesheet" href="./learn.css?v=12" id="learnStyle">
+<link rel="stylesheet" href="./learn.css?v=14" id="learnStyle">
 <script src="./boards.js" defer></script>
 <script src="./search.js" defer></script>
+<script src="./firebase.js" defer></script>
 <script src="./app.js" defer></script>
 </head>
 <body>
@@ -124,13 +125,13 @@
 <dialog id="challengeDialog" aria-labelledby="duelTitle">
  <div class="dialog-title"><h2 id="duelTitle">Challenge a friend</h2><button class="round" data-close aria-label="Close challenge"><svg><use href="#close"/></svg></button></div>
  <section id="duelSetup">
-  <p>Play first, then send a link. Your friend gets the same letters and 80 seconds to beat your score.</p>
+  <p>Send the board first, then play. You each get 80 seconds on the same hidden board.</p>
   <div id="duelSizes" role="group" aria-label="Challenge board size">
    <button data-duel-size="4" aria-pressed="true"><svg viewBox="0 0 40 40" aria-hidden="true"><use href="#fourGrid"/></svg>4×4</button>
    <button data-duel-size="5" aria-pressed="false"><svg viewBox="0 0 50 50" aria-hidden="true"><use href="#fiveGrid"/></svg>5×5</button>
   </div>
-  <button id="startDuel" class="gold wide">Start challenge</button>
-  <button id="sendCurrent" class="soft wide" hidden>Use this round instead</button>
+  <button id="startDuel" class="gold wide" disabled>Start challenge</button>
+  <button id="newInvite" hidden>Make a different board</button>
   <small>The timer starts as soon as the board appears.</small>
  </section>
  <section id="duelInvite" hidden>
@@ -141,7 +142,7 @@
  </section>
  <section id="duelSend" hidden>
   <div class="duel-banner" id="sendInfo"></div>
-  <p>Send the link to your friend. After they play, they can send the results back so you can compare words.</p>
+  <p id="sendText">Send the link to your friend. After they play, they can send the results back so you can compare words.</p>
  </section>
  <section id="duelCompare" hidden>
   <div id="duelCards"></div>
@@ -171,6 +172,10 @@
  </div>
  <div id="historyWarning" role="status" hidden>Storage unavailable. New scores may only last until you close this page.</div>
  <div id="historyOverview">
+  <div id="historyModes" role="group" aria-label="Game mode">
+   <button id="soloHistory" aria-pressed="true">Single Player</button>
+   <button id="multiHistory" aria-pressed="false">Multiplayer</button>
+  </div>
   <div class="history-tools">
    <span id="historyCount"></span>
    <select id="historySize" aria-label="Filter history by board size">
@@ -182,7 +187,11 @@
    <button class="soft wide" id="moreBoards" hidden>Show more boards</button>
    <div id="emptyHistory" hidden></div>
   </div>
-  <small>Completed rounds are saved in this browser on this device.</small>
+  <div id="accountBar">
+   <div><strong id="accountName">Save your history</strong><small id="syncState" role="status"></small></div>
+   <button id="retrySync" hidden>Retry</button>
+   <button id="accountAction" hidden>Sign in with Google</button>
+  </div>
  </div>
  <div id="boardHistory" hidden>
   <div id="boardOverview"></div>
@@ -240,7 +249,7 @@
 </dialog>
 <dialog id="quiz" aria-labelledby="quiz-title">
  <div class="dialog-title"><h2 id="quiz-title">Recall challenge</h2><button class="round" data-close aria-label="Close quiz"><svg><use href="#close"/></svg></button></div>
- <p id="challenge"></p><div id="prompt"></div>
+ <p id="quizChallenge"></p><div id="prompt"></div>
  <form id="recall"><input id="guess" autocomplete="off" autocapitalize="characters" spellcheck="false" autocorrect="off" aria-label="Enter a matching word" maxlength="25" placeholder="Your word" enterkeyhint="go"><button class="gold" type="submit">Check</button></form>
  <p id="answer" role="status"></p><div id="guesses"></div>
  <button class="soft wide" data-close>Back to words</button>

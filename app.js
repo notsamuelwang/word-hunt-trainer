@@ -171,7 +171,9 @@ function makeSortMenu(id,restore,defaultColumn,changed){
   let dictionaryWords,loadToken=0;
   let size = read('size',4) === 5 ? 5 : 4, duration = read('duration',80) === 0 ? 0 : 80;
   let preferredDuration=duration;
-  let sound = read('sound',true), audio, pendingNote;
+  let sound = read('sound',true), audio;
+  const pendingNotes=[];
+  let resuming, nextCueTime=0;
   let mediaMode = false;
   let mode, layout, startedAt, answers, tiles, trail, total, submitted, deadline, tick, notice;
   let drag = null, activeFilter, shown;
@@ -197,6 +199,153 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     rounds.get(grid).push(round);
     seen.add(grid);
   }
+  // Keep locally played rounds in IndexedDB. A guest session joins exactly
+  // one Google account when the player signs in on this device.
+  const cloud=location.protocol==='file:'?null:window.TrainerCloud;
+  const deviceRounds=[],remoteRounds=new Map(),claims=new Map();
+  const roundKey=r=>r.grid+'_'+r.at;
+  let resolveRestore;
+  const restored=new Promise(resolve=>{resolveRestore=resolve});
+  if(!cloud)resolveRestore();
+  const guestKey=r=>r.session||'legacy';
+  const ownerOf=r=>r.owner||claims.get(guestKey(r))||read('owner-'+guestKey(r),null);
+  let reviewingArchive=false,user=null,stopSync,syncState='',syncRun=0,uploading=false,loaded=false;
+  let guestSession=read('guest-session','legacy');
+  let historyMulti=read('history-multi',false)===true;
+  function accountUI(state=syncState){
+    syncState=state;
+    $('accountAction').hidden=!cloud;
+    $('accountAction').textContent=user?'Sign out':'Sign in with Google';
+    $('accountName').textContent=user?user.email:'Save your history';
+    $('syncState').textContent=!cloud?'On this device only. Open the website to sync.':
+      user&&!navigator.onLine?'Offline · Will sync when online':state||
+      (user?'Syncing…':'Sign in to sync these rounds across devices.');
+    $('retrySync').hidden=!user||state!=='Sync paused';
+  }
+  function rebuildHistory(){
+    const visible=new Map(remoteRounds);
+    for(const r of deviceRounds){
+      if(ownerOf(r)!==(user?.uid||null))continue;
+      const key=roundKey(r),remote=visible.get(key);
+      if(remote?.peer!=null){r.peer=remote.peer;r.friendScore=remote.friendScore}
+      visible.set(key,r);
+    }
+    rounds.clear();
+    for(const r of [...visible.values()].sort((a,b)=>a.at-b.at))indexRound(r);
+    if($('historyDialog').open&&!$('historyOverview').hidden){
+      const top=$('historyScroll').scrollTop,limit=historyOffset;
+      showHistory();
+      while(historyOffset<Math.min(limit,historyGroups.length))historyPage();
+      $('historyScroll').scrollTop=top;
+    }
+    if(mode==='review'&&attemptsFor(layout.grid).length)updateBoardScores(reviewingArchive);
+    if($('prefs').open)record();
+  }
+  function parseRound(key,data){
+    try{
+      const r=JSON.parse(data);
+      if(!r||typeof r.grid!=='string'||!/^([A-Z]{16}|[A-Z]{25})$/.test(r.grid)||
+         !Number.isSafeInteger(r.at)||r.at<0||r.at>8640000000000000||roundKey(r)!==key||
+         ![0,80].includes(r.duration)||![r.seconds,r.score,r.possible].every(v=>Number.isSafeInteger(v)&&v>=0)||
+         !['simulated','personal','starter'].includes(r.source)||!Array.isArray(r.found)||
+         !r.found.every(w=>typeof w==='string'&&/^[A-Z]{3,25}$/.test(w)))return;
+      if(r.match&&(!/^(?:[a-f0-9]{12}|[a-f0-9]{32})$/.test(r.shareId)||r.shareId!==r.match.id||
+         (r.match.seat!==undefined&&!['a','b'].includes(r.match.seat))))return;
+      delete r.session;
+      r.owner=user.uid;
+      return r;
+    }catch{}
+  }
+  async function flushRounds(){
+    if(!user||!loaded||uploading)return;
+    const run=syncRun,missing=new Map();
+    for(const r of deviceRounds.concat([...remoteRounds.values()])){
+      if(ownerOf(r)!==user.uid)continue;
+      const key=roundKey(r),existing=remoteRounds.get(key);
+      const peer=r.peer??(r.match&&read('reply-'+r.shareId,null));
+      if(existing&&(peer==null||existing.peer!=null))continue;
+      const {owner,session,...data}=r;
+      if(peer!=null){
+        data.peer=peer;
+        const score=r.friendScore??read('friend-score-'+r.shareId,null);
+        if(Number.isSafeInteger(score))data.friendScore=score;
+      }
+      const record=JSON.stringify(data);
+      if(record.length<80000&&parseRound(key,record))missing.set(key,record);
+    }
+    if(!missing.size){accountUI('Synced');return}
+    uploading=true;accountUI('Saving…');
+    try{
+      await cloud.upload(user.uid,[...missing]);
+      if(run!==syncRun)return;
+      for(const [key,data] of missing){
+        const saved=parseRound(key,data);
+        if(saved&&remoteRounds.get(key)?.peer==null)remoteRounds.set(key,saved);
+      }
+      uploading=false;flushRounds();
+    }catch{
+      if(run===syncRun){uploading=false;accountUI('Sync paused')}
+    }
+  }
+  function connectAccount(next){
+    const run=++syncRun;
+    stopSync?.();stopSync=null;loaded=uploading=false;
+    const previous=user?.uid;
+    user=next;
+    if(user){
+      const session=guestSession;
+      if(!read('owner-'+session,null)&&deviceRounds.some(r=>!ownerOf(r)&&guestKey(r)===session)){
+        claims.set(session,user.uid);store('owner-'+session,user.uid);
+        guestSession=Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
+        store('guest-session',guestSession);
+      }
+    }
+    if(user)store('has-account',true);
+    if(previous!==user?.uid){
+      remoteRounds.clear();
+      if(!$('boardHistory').hidden&&$('historyDialog').open)showHistory();
+      if(previous&&mode==='review')load();
+    }
+    accountUI('');rebuildHistory();
+    if(!user){resolveRestore();return}
+    stopSync=cloud.subscribe(user.uid,entries=>{
+      if(run!==syncRun)return;
+      remoteRounds.clear();
+      for(const [key,data] of entries){
+        const r=parseRound(key,data);
+        if(r)remoteRounds.set(key,r);
+      }
+      loaded=true;rebuildHistory();resolveRestore();flushRounds();
+    },()=>{if(run===syncRun){resolveRestore();accountUI('Sync paused')}});
+  }
+  $('accountAction').onclick=async()=>{
+    const button=$('accountAction');
+    button.disabled=true;
+    try{
+      if(user)await cloud.logout();
+      else await cloud.login();
+    }catch(e){
+      accountUI(e.code==='auth/popup-closed-by-user'||e.code==='auth/cancelled-popup-request'?'':e.code==='auth/popup-blocked'?
+        'Allow pop-ups and try again.':'Couldn’t connect. Try again in Safari or Chrome.');
+    }finally{button.disabled=false}
+  };
+  $('retrySync').onclick=()=>connectAccount(user);
+  window.addEventListener('offline',()=>accountUI());
+  window.addEventListener('online',()=>{if(user)connectAccount(user);else accountUI()});
+  function matchSummary(r){
+    const theirs=r.friendScore??read('friend-score-'+r.shareId,null);
+    if(!Number.isSafeInteger(theirs))return 'Open to check results';
+    const outcome=theirs===r.score?'Tie':theirs>r.score?'Loss':'Win';
+    return outcome+' · Friend '+format(theirs);
+  }
+  const inMode=r=>Boolean(r.match)===historyMulti;
+  function setHistoryMode(multi){
+    historyMulti=multi;store('history-multi',multi);
+    $('soloHistory').setAttribute('aria-pressed',String(!multi));
+    $('multiHistory').setAttribute('aria-pressed',String(multi));
+  }
+  $('soloHistory').onclick=()=>{setHistoryMode(false);showHistory()};
+  $('multiHistory').onclick=()=>{setHistoryMode(true);showHistory()};
   function openHistory(){
     return new Promise((resolve,reject)=>{
       const req=indexedDB.open(namespace+'history',1);
@@ -217,11 +366,17 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     let persisted=[];
     try{persisted=await openHistory()}catch{}
     const fallback=savedList('round-backup');
-    for(const r of persisted.concat(fallback).filter(Boolean).sort((a,b)=>a.at-b.at))indexRound(r);
+    for(const r of persisted.concat(fallback).filter(Boolean))deviceRounds.push(r);
+    rebuildHistory();setHistoryMode(historyMulti);accountUI();
+    cloud?.observe(next=>connectAccount(next));
     $('historyTab').disabled=false;
   }
   function saveRound(round){
-    indexRound(round);
+    if(user)round.owner=user.uid;
+    else round.session=guestSession;
+    deviceRounds.push(round);indexRound(round);
+    setHistoryMode(!!round.match);
+    flushRounds();
     function fallback(){
       const previous=savedList('round-backup');
       if(!store('round-backup',[...previous,round])){
@@ -267,7 +422,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
       const button=element('button',undefined,'history-entry');
       const meta=element('span',undefined,'history-meta');
       meta.append(element('small',n+'×'+n+' · '+playCount(list.length)),
-        element('strong',format(r.score)+' pts'),element('span','Best '+format(bestScore(list))+' · '+r.found.length+' found'),
+        element('strong',format(r.score)+' pts'),element('span',r.match?.seat?matchSummary(r):'Best '+format(bestScore(list))+' · '+r.found.length+' found'),
         element('time',formatDate.format(r.at)));
       const arrow=element('span','›','chevron');arrow.setAttribute('aria-hidden','true');
       button.append(miniBoard(r.grid),meta,arrow);
@@ -284,19 +439,19 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     if(!$('historyDialog').open)$('historyDialog').showModal();
     const restore=back?historyOffset:0;
     const n=Number($('historySize').value);
-    historyGroups=[...rounds.values()].filter(list=>!n||list[0].grid.length===n*n)
+    historyGroups=[...rounds.values()].map(list=>list.filter(inMode)).filter(list=>list.length&&(!n||list[0].grid.length===n*n))
       .sort((a,b)=>b.at(-1).at-a.at(-1).at);
     const count=historyGroups.length;
     $('historyCount').textContent=format(count)+(count===1?' board':' boards')+' · '+playCount(historyGroups.reduce((sum,list)=>sum+list.length,0));
     $('emptyHistory').hidden=count!==0;
-    $('emptyHistory').textContent=n?'No '+n+'×'+n+' rounds yet.':'Finish a round to see your score, review words and replay that board here.';
+    $('emptyHistory').textContent=n?'No '+n+'×'+n+' rounds yet.':historyMulti?'Send a board from Challenge. Finished matches and results will appear here.':'Finish a solo round to review your words and replay the board here.';
     $('historyList').replaceChildren();historyOffset=0;historyPage();
     while(historyOffset<Math.min(restore,count))historyPage();
     $('historyScroll').scrollTop=back?lastHistoryScroll:0;
     if(back)$('historySize').focus({preventScroll:true});
   }
   function showAttempts(grid){
-    const attempts=attemptsFor(grid),latest=attempts.at(-1),n=Math.sqrt(grid.length);
+    const attempts=attemptsFor(grid).filter(inMode),latest=attempts.at(-1),n=Math.sqrt(grid.length);
     if(!latest)return;
     $('historyTitle').textContent='Board history';
     $('historyOverview').hidden=true;
@@ -316,7 +471,8 @@ function makeSortMenu(id,restore,defaultColumn,changed){
       const info=element('span',undefined,'history-meta');
       info.append(element('small','#'+(i+1)+' · '+formatDate.format(r.at)+(r.match?' · Challenge':'')),element('strong',format(r.score)+' pts'),
         element('span',format(r.found.length)+' found · '+modeLabel(r)+' · '+Math.floor(r.seconds/60)+':'+String(r.seconds%60).padStart(2,'0')));
-      button.append(info,element('span','Review ›','see-round'));
+      if(r.match?.seat)info.append(element('small',matchSummary(r)));
+      button.append(info,element('span',r.match?.seat?'Results ›':'Review ›','see-round'));
       button.onclick=()=>openRound(r,true);
       entries.append(button);
     }
@@ -326,7 +482,9 @@ function makeSortMenu(id,restore,defaultColumn,changed){
   function openRound(round,reviewOnly){
     $('historyDialog').close();
     if(stage.classList.contains('learning'))$('playTab').click();
-    load(false,{round,reviewOnly});
+    load(false,{round,reviewOnly}).then(()=>{
+      if(reviewOnly&&round.match?.seat&&mode==='review'&&shownRound===round)$('challengeAgain').click();
+    });
   }
   $('historyTab').onclick=()=>{
     if(mode==='playing')return;
@@ -338,13 +496,13 @@ function makeSortMenu(id,restore,defaultColumn,changed){
   $('boardScores').onclick=()=>{
     lastHistoryScroll=historyOffset=0;
     $('historySize').value='0';
-    showAttempts(layout.grid);
+    setHistoryMode(!!shownRound?.match);showAttempts(layout.grid);
   };
   function updateBoardScores(archive=false){
-    const button=$('boardScores'),attempts=attemptsFor(layout.grid);
+    const button=$('boardScores'),attempts=attemptsFor(layout.grid).filter(r=>!!r.match===!!shownRound?.match);
     button.hidden=!archive&&attempts.length<=1&&!historyVolatile;
-    if(!button.hidden){
-      const play=attempts.indexOf(shownRound)+1;
+    if(!button.hidden&&attempts.length){
+      const play=attempts.findIndex(r=>roundKey(r)===roundKey(shownRound))+1;
       const prefix=historyVolatile?'Session only · ':archive?'History · ':'';
       button.textContent=prefix+'Play '+play+' of '+attempts.length+' · Best '+format(bestScore(attempts))+' · Scores ›';
     }
@@ -386,6 +544,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
   const volumeSlider=$('volumeSlider');
   let volume=Math.min(100,Math.max(1,Number(read('volume',35))||35));
   let output, stalledSince, previewTimer, clockCheck, releaseTimer;
+  let clockReading,clockMovedAt;
   const supportsMedia=!!navigator.audioSession&&/iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints>0;
   $('mediaOption').hidden=!supportsMedia;
   $('playback').checked=read('playback',true);
@@ -410,7 +569,8 @@ function makeSortMenu(id,restore,defaultColumn,changed){
   function closeAudio(){
     clearTimeout(clockCheck);clockCheck=null;clearTimeout(previewTimer);clearTimeout(releaseTimer);
     const ctx=audio;
-    audio=null;output=null;pendingNote=null;stalledSince=null;
+    audio=null;output=null;resuming=null;stalledSince=null;
+    pendingNotes.length=0;nextCueTime=0;clockReading=undefined;
     if(ctx){
       ctx.onstatechange=null;
       if(ctx.state!=='closed')ctx.close().catch(()=>{});
@@ -423,15 +583,19 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     if(!sound||document.hidden)return;
     try{
       const now=performance.now();
-      if(gesture===true&&audio&&stalledSince!=null&&now-stalledSince>550){
-        const next=pendingNote;
-        closeAudio();pendingNote=next;
+      // Some interrupted outputs still report "running" on a frozen clock.
+      const frozen=audio?.state==='running'&&audio.currentTime<=clockReading&&now-clockMovedAt>240;
+      if(audio&&(gesture||pendingNotes.length)&&
+          (frozen||audio.state==='interrupted'||(stalledSince!=null&&now-stalledSince>550))){
+        const queued=pendingNotes.splice(0);
+        closeAudio();pendingNotes.push(...queued);
       }
       if(!audio||audio.state==='closed'){
         const Context=window.AudioContext||window.webkitAudioContext;
         if(!Context)return;
         mediaPlayback(true);
         const ctx=audio=new Context();
+        nextCueTime=0;clockReading=undefined;
         output=ctx.createGain();
         output.gain.value=volume/100;
         const limit=ctx.createWaveShaper();
@@ -440,71 +604,126 @@ function makeSortMenu(id,restore,defaultColumn,changed){
         ctx.onstatechange=()=>{
           if(audio!==ctx)return;
           if(ctx.state==='running'){stalledSince=null;playPending()}
-          else if(ctx.state==='interrupted')stalledSince??=performance.now();
+          else if(ctx.state==='interrupted')closeAudio();
         };
       }
       if(audio.state==='suspended'||audio.state==='interrupted'){
         stalledSince??=now;
-        const ctx=audio;
-        ctx.resume().then(()=>{if(audio===ctx)playPending()}).catch(()=>{});
+        // Retry on a real gesture, not once per tile while a resume is pending.
+        if(resuming===audio&&!gesture)return;
+        const ctx=resuming=audio;
+        ctx.resume().then(()=>{if(audio===ctx)playPending()}).catch(()=>{}).finally(()=>{
+          if(resuming===ctx)resuming=null;
+        });
       }else if(audio.state==='running')playPending();
     }catch{closeAudio()}
   }
   function checkClock(ctx,at){
-    if(clockCheck)return;
+    if(at!==clockReading){clockReading=at;clockMovedAt=performance.now()}
+    // Take one more sample before idle. Never start audio from a timer.
+    clearTimeout(clockCheck);
     clockCheck=setTimeout(()=>{
-      clockCheck=null;
-      if(audio===ctx&&ctx.currentTime===at&&!document.hidden){
-        stalledSince=performance.now()-600;
+      if(audio===ctx&&ctx.state==='running'&&ctx.currentTime>clockReading){
+        clockReading=ctx.currentTime;clockMovedAt=performance.now();
       }
-    },380);
+    },240);
   }
   function playPending(){
-    if(!sound||!pendingNote||audio?.state!=='running')return;
-    const {notes,at}=pendingNote;
-    pendingNote=null;
-    if(document.hidden||performance.now()-at>1500)return;
-    const base=audio.currentTime;
-    checkClock(audio,base);
+    if(!sound||!pendingNotes.length||audio?.state!=='running')return;
+    const now=performance.now(),clock=audio.currentTime;
+    if(document.hidden){pendingNotes.length=0;return}
+    checkClock(audio,clock);
     clearTimeout(releaseTimer);
     if(mediaMode&&mode!=='playing'){
       releaseTimer=setTimeout(()=>{if(mode!=='playing')closeAudio()},1000);
     }
-    // A quick wooden attack and a quieter overtone keep rapid swipes distinct.
-    for(const [hz,duration,gain,delay=0,bend=1] of notes){
-      const start=base+delay;
-      for(const [ratio,level,decay] of [[1,gain,duration],[2.64,gain*.155,duration*.31]]){
-        const o=audio.createOscillator(),g=audio.createGain();
-        o.frequency.setValueAtTime(hz*ratio,start);
-        o.frequency.exponentialRampToValueAtTime(hz*ratio*bend,start+decay*.44);
-        g.gain.setValueAtTime(0,start);
-        g.gain.linearRampToValueAtTime(level,start+.003);
-        g.gain.exponentialRampToValueAtTime(.0001,start+decay);
-        o.connect(g).connect(output);
-        o.start(start);o.stop(start+decay+.002);
+    // One pointer event can cross an entire row. Give each cue a distinct
+    // onset on the audio clock, with at most 80 ms of delay on a burst.
+    for(const {notes,at} of pendingNotes.splice(0)){
+      if(now-at>350)continue;
+      const base=Math.max(clock,Math.min(nextCueTime,clock+.080));
+      nextCueTime=base+.016;
+      renderNotes(notes,base);
+    }
+  }
+  // One short mallet contact, a pitched body and a quicker upper resonance.
+  // All voices share the existing volume control and soft limiter.
+  let strikeBuffer;
+  function strike(t,level){
+    if(strikeBuffer?.sampleRate!==audio.sampleRate){
+      const rate=audio.sampleRate;
+      strikeBuffer=audio.createBuffer(1,Math.ceil(rate*.014),rate);
+      // A short, filtered noise impulse models a light tap on the wood.
+      const data=strikeBuffer.getChannelData(0);
+      let seed=93,low=0,high=0;
+      for(let i=0;i<data.length;i++){
+        seed=seed*16807%2147483647;
+        const x=seed/1073741824-1;
+        low+=.09*(x-low);
+        high+=.32*(x-high);
+        data[i]=(high-low)*Math.min(1,i/(rate*.0004))*Math.exp(-i/(rate*.00215));
+      }
+    }
+    const hit=audio.createBufferSource(),env=audio.createGain();
+    hit.buffer=strikeBuffer;
+    env.gain.value=level;
+    hit.connect(env).connect(output);
+    hit.start(t);
+  }
+  function renderNotes(notes,base){
+    function partial(start,hz,level,attack,life,bend=1){
+      const osc=audio.createOscillator(),env=audio.createGain();
+      osc.frequency.setValueAtTime(hz,start);
+      if(bend!==1)osc.frequency.exponentialRampToValueAtTime(hz*bend,start+life*.4);
+      env.gain.setValueAtTime(0,start);
+      env.gain.linearRampToValueAtTime(level,start+attack);
+      env.gain.exponentialRampToValueAtTime(.00001,start+life);
+      osc.connect(env).connect(output);
+      osc.start(start);osc.stop(start+life+.001);
+    }
+    for(const [hz,life,level,delay=0,bend=1,voice='bell'] of notes){
+      const t=base+delay;
+      if(voice==='bell'){
+        partial(t,hz,level,.0028,life,bend);
+        partial(t,hz*2.005,level*.26,.0014,life*.62);
+        partial(t,hz*3.01,level*.13,.001,life*.29);
+      }else{
+        // Keep the higher strike short and capped on long swipes.
+        const hard=voice==='tile';
+        partial(t,hz,level,.0018,life,bend);
+        partial(t,hz*2.15,level*(hard ? .46 : .34),.00065,.045,.86);
+        partial(t,Math.min(4500,hz*4.07),level*(hard ? .21 : .14),.00065,.037,.965);
+        strike(t,level*(hard ? 1.77 : .85));
       }
     }
   }
   function playNotes(notes){
     if(!sound||document.hidden)return;
-    pendingNote={notes,at:performance.now()};
+    // At most one row plus the word result can wait for an audio unlock.
+    if(pendingNotes.length===6)pendingNotes.shift();
+    pendingNotes.push({notes,at:performance.now()});
     unlockAudio();
   }
   function tone(hz,seconds=.12){playNotes([[hz,seconds,.16]])}
+  const tilePitches=[440,493.88,554.37,587.33,659.25,739.99,830.61,880,987.77,1108.73,1174.66,1318.51];
   function stepSound(length,back=false){
-    const scale=[440,493.88,554.37,659.25,739.99,880,987.77,1108.73,1318.51,1479.98,1661.22];
-    const pitch=scale[Math.min(scale.length-1,Math.max(0,length-1))];
-    playNotes([[pitch,.112,back ? .09 : .135,0,back ? .90 : 1.028]]);
+    const i=Math.min(tilePitches.length-1,Math.max(0,length-1));
+    const pitch=tilePitches[i];
+    playNotes(back?[[pitch,.067,.108,0,.82,'back']]:[[pitch,.092,.143-i*.0018,0,.92,'tile']]);
   }
   function feedback(kind,length){
-    if(kind==='again')playNotes([[440,.09,.12],[392,.10,.09,.063]]);
-    else if(kind==='bad')playNotes([[250,.16,.135,0,.64]]);
-    else {
-      const notes=[[659.25,.17,.145],[987.77,.235,.145,.059]];
-      if(length>=5)notes.push([1318.51,.26,.115,.114]);
+    if(kind==='again')playNotes([[523.25,.086,.115,0,.98,'soft'],[440,.095,.11,.065,.96,'soft']]);
+    else if(kind==='bad')playNotes([[370,.145,.125,0,.65,'soft']]);
+    else{
+      const notes=[[659.25,.155,.135],[987.77,.24,.145,.052]];
+      if(length>=5)notes.push([1318.51,.25,.11,.108]);
       playNotes(notes);
     }
   }
+  function endChime(){
+    playNotes([[880,.16,.135],[659.25,.19,.13,.085],[440,.38,.155,.17]]);
+  }
+
   function setSound(on){
     sound=on;store('sound',sound);
     $('audioStatus').hidden=true;
@@ -544,9 +763,9 @@ function makeSortMenu(id,restore,defaultColumn,changed){
       if(failed)$('audioStatus').textContent='Audio did not start. Try Test sound again or reopen this page.';
     },650);
   };
-  function resumeOnGesture(){
-    // Opening settings or muting after a switch should never start audio.
-    if(pendingNote)unlockAudio(true);
+  function resumeOnGesture(e){
+    // A pending swipe must not start audio on a Settings or Mute tap.
+    if(pendingNotes.length&&board.contains(e.target))unlockAudio(true);
   }
   // Some mobile browsers only grant audio access when the finger lifts.
   for(const type of ['touchend','pointerup','keydown']){
@@ -557,8 +776,17 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     if(drag)clearTrail();
     closeAudio();
   }
+  function returnToPage(){
+    if(document.hidden)return;
+    // Focus may return without a matching pagehide. Discard stale output,
+    // but wait for the next real effect before asking for audio again.
+    leavePage();
+    expired();
+  }
   window.addEventListener('pagehide',leavePage);
-  window.addEventListener('pageshow',()=>{if(!document.hidden)expired()});
+  window.addEventListener('pageshow',e=>{if(e.persisted)returnToPage()});
+  window.addEventListener('blur',e=>{if(e.target===window)leavePage()});
+  window.addEventListener('focus',e=>{if(e.target===window)returnToPage()});
   function message(text,effect='plain') {
     clearTimeout(notice);
     const label=$('message');
@@ -692,7 +920,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     });
     syncSize();
     setMode('ready'); counters(); clock(duration*1000); draw([]);tapControls(false);
-    const prior=attemptsFor(layout.grid);
+    const prior=attemptsFor(layout.grid).filter(r=>!r.match);
     stage.querySelector('h1').textContent=challenge?'Challenge':'Word Trainer';
     if(challenge){
       seen.add(layout.grid);
@@ -964,11 +1192,11 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     if(total>read(key,0))store(key,total);
     showReview(round);
     // A timer that expired away from the page should not take over other audio.
-    if(audio)tone(418,.4);
+    if(audio)endChime();
     challenges.afterRound();
   }
   function showReview(round,archive=false){
-    shownRound=round;
+    shownRound=round;reviewingArchive=archive;
     setMode('review');
     $('maxScore').textContent='Max '+format(challenges.sum(answers));
     $('maxWords').textContent='of '+format(answers.size);
@@ -990,7 +1218,9 @@ function makeSortMenu(id,restore,defaultColumn,changed){
   };
   function record(){
     $('record').textContent=size+'×'+size+(duration?' timed':' untimed')+' best';
-    $('best').textContent=format(read(recordKey(),0))+' pts';
+    const best=Math.max(read('has-account',false)?0:read(recordKey(),0),
+      bestScore([...rounds.values()].flat().filter(r=>r.grid.length===size*size&&r.duration===duration&&r.source===pack)));
+    $('best').textContent=format(best)+' pts';
   }
   function settings(){
     $('setup').hidden=mode==='playing';
@@ -1036,17 +1266,16 @@ function makeSortMenu(id,restore,defaultColumn,changed){
   $('sound').onclick=toggleSound;
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden)leavePage();
-    else expired();
+    else returnToPage();
   });
-  // A friendly challenge travels in the link fragment, without an account or a
-  // server. Version 1 uses the Starter dictionary and the 80-second timer.
+  // Version 2 invites friends before play. Existing version 1 links stay playable.
   const challenges=(()=>{
     const dialog=$('challengeDialog');
     const sizes=[...document.querySelectorAll('[data-duel-size]')];
     const replies=new Map();
     let chosen=4,active,link,linkText,waiting,received,viewToken=0;
     const titleFor=n=>n+'×'+n;
-    const code=()=>Array.from(crypto.getRandomValues(new Uint8Array(6)),n=>n.toString(16).padStart(2,'0')).join('');
+    const code=(bytes=6)=>Array.from(crypto.getRandomValues(new Uint8Array(bytes)),n=>n.toString(16).padStart(2,'0')).join('');
     const sum=words=>Array.from(words).reduce((n,w)=>n+points(w),0);
     const encode=s=>btoa(s).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
     const decode=s=>atob(s.replaceAll('-','+').replaceAll('_','/'));
@@ -1077,6 +1306,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     }
     function show(section,title){
       viewToken++;
+      dialog.insertBefore($('duelLinks'),$('duelNote'));
       $('duelTitle').textContent=title;
       for(const id of ['duelSetup','duelInvite','duelSend','duelCompare'])$(id).hidden=id!==section;
       for(const id of ['duelLinks','duelFooter','duelNote','duelURL'])$(id).hidden=true;
@@ -1087,7 +1317,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
       $('duelNote').hidden=false;$('duelNote').textContent=text;
     }
     function shareLink(payload,isResult){
-      const base=location.protocol==='file:'?'https://notsamuelwang.github.io/word-hunt-trainer/':new URL('./',location.href).href;
+      const base=location.protocol==='file:'?'https://word-hunt-trainer.web.app/':new URL('./',location.href).href;
       link=base+'#challenge='+payload;
       linkText=isResult?'Our Word Trainer results':'Can you beat my '+titleFor(size)+' board in 80 seconds?';
       $('duelURL').value=link;
@@ -1097,11 +1327,23 @@ function makeSortMenu(id,restore,defaultColumn,changed){
       $('duelCopy').textContent=isResult&&$('duelShare').hidden?'Copy results link':'Copy link';
       $('linkHint').textContent=isResult?'Send this link back to share both scores and word lists.':'Anyone with this link can play and compare words.';
     }
+    let draft,stopExchange;
+    function markShared(v){
+      if(v!==viewToken||$('duelSetup').hidden)return;
+      draft.sent=true;
+      store('outgoing-'+draft.id,true);
+      store('sent-board',draft);
+      $('startDuel').disabled=false;
+      $('newInvite').hidden=false;
+      $('startDuel').textContent='Start '+titleFor(chosen)+' · 1:20';
+    }
     $('duelCopy').onclick=async()=>{
       const v=viewToken,url=link;
       try{
         await navigator.clipboard.writeText(url);
-        if(v===viewToken)$('linkHint').textContent='Copied! Paste the link into a message.';
+        if(v!==viewToken)return;
+        markShared(v);
+        $('linkHint').textContent='Copied! Send the link in a message'+($('duelSetup').hidden?'.':', then tap Start.');
       }catch{
         if(v!==viewToken)return;
         const field=$('duelURL');field.hidden=false;field.focus();field.select();
@@ -1109,25 +1351,45 @@ function makeSortMenu(id,restore,defaultColumn,changed){
         $('linkHint').textContent='Copy the selected link and send it to your friend.';
       }
     };
+    $('duelURL').oncopy=()=>markShared(viewToken);
     $('duelShare').onclick=async()=>{
       const v=viewToken;
-      try{await navigator.share({title:'Word Trainer',text:linkText,url:link})}
-      catch(e){if(v===viewToken&&e.name!=='AbortError')$('linkHint').textContent='Use Copy link to share in a message.'}
+      try{
+        await navigator.share({title:'Word Trainer',text:linkText,url:link});
+        if(v!==viewToken)return;
+        markShared(v);
+        if(!$('duelSetup').hidden)$('linkHint').textContent='Ready when you are. Each player gets their own timer.';
+      }catch(e){if(v===viewToken&&e.name!=='AbortError')$('linkHint').textContent='Use Copy link to share in a message.'}
     };
-    function selectSize(n){
-      chosen=n;
+    const invite=d=>['2',d.id,encode(d.grid)].join('.');
+    function selectSize(n,resume){
+      viewToken++;chosen=n;
+      draft=resume||{grid:choose('simulated',n).grid,id:code(16),seat:'a'};
       for(const b of sizes)b.setAttribute('aria-pressed',String(Number(b.dataset.duelSize)===n));
+      $('startDuel').disabled=!draft.sent;
+      $('newInvite').hidden=!draft.sent;
       $('startDuel').textContent='Start '+titleFor(n)+' · 1:20';
-      $('sendCurrent').hidden=mode!=='review'||!shownRound.shareId||n!==size||!!shownRound.match;
+      $('duelSetup').insertBefore($('duelLinks'),$('startDuel'));
+      shareLink(invite(draft),false);
+      linkText='Play this '+titleFor(n)+' board with me. We each get 80 seconds!';
+      $('duelShare').querySelector('span').textContent='Send board';
+      $('linkHint').textContent=draft.sent?'You shared this board. Start when you’re ready.':'Share with one friend to unlock Start.';
     }
-    sizes.forEach(b=>b.onclick=()=>selectSize(Number(b.dataset.duelSize)));
-    function setup(n=size){
+    sizes.forEach(b=>b.onclick=()=>{
+      const n=Number(b.dataset.duelSize);
+      if(n!==chosen)selectSize(n);
+    });
+    $('newInvite').onclick=()=>{store('sent-board',null);selectSize(chosen)};
+    function setup(n=size,resume=false){
       show('duelSetup','Challenge a friend');
-      selectSize(n);
-      $('sendCurrent').textContent='Use my last score · '+format(total||0)+' pts';
+      const last=resume&&read('sent-board',null);
+      if(last?.sent&&last.seat==='a'&&/^[a-f0-9]{32}$/.test(last.id)&&/^(?:[A-Z]{16}|[A-Z]{25})$/.test(last.grid)&&
+         !attemptsFor(last.grid).some(r=>r.shareId===last.id))selectSize(Math.sqrt(last.grid.length),last);
+      else selectSize(n);
     }
     function send(round){
       show('duelSend','Challenge ready');
+      $('sendText').textContent='Send the link so your friend can play and share both scores.';
       $('sendInfo').replaceChildren(element('strong',titleFor(size)+' · '+format(round.score)+' pts'),
         element('small','Max '+format(sum(answers))+' · '+format(round.found.length)+' of '+format(answers.size)+' words'));
       const host=packWords([...answers].sort(),new Set(round.found));
@@ -1189,35 +1451,114 @@ function makeSortMenu(id,restore,defaultColumn,changed){
       $('duelRematch').textContent='Rematch';
       $('duelRematch').onclick=()=>setup(n);
     }
+    // Scores travel as one bit per playable word. The fallback link also
+    // works if either player loses their network connection during a game.
+    function remember(round,bits,score){
+      if(Number.isSafeInteger(score))store('friend-score-'+round.shareId,score);
+      replies.set(round.shareId,bits);
+      store('reply-'+round.shareId,bits);
+      flushRounds();
+    }
+    function sharedRound(round,archive){
+      const {id,seat}=round.match,grid=round.grid;
+      const button=$('challengeAgain'),list=[...answers].sort(),own=new Set(round.found);
+      const bits=packWords(list,own),fallback=invite({id,grid})+'.'+seat+'.'+bits;
+      let peer=round.peer??replies.get(id)??read('reply-'+id,null),other,failed=false;
+      const waitingNow=()=>shownRound===round&&mode==='review'&&dialog.open&&!$('duelSend').hidden;
+      function action(){
+        if(other){compare({grid,list,first:own,second:other},1,round);return}
+        show('duelSend',failed?'Score saved':'Waiting for friend');
+        $('sendInfo').replaceChildren(element('strong','You · '+format(round.score)+' pts'),
+          element('small',titleFor(Math.sqrt(grid.length))+' · '+own.size+' of '+list.length+' words'));
+        $('sendText').textContent=failed?'Automatic results are unavailable. Send this score link so your friend can compare.':
+          'Scores appear here when you both finish. You can also return through History → Multiplayer.';
+        shareLink(fallback,true);
+        $('linkHint').textContent='Optional · Send your score directly if automatic results are delayed.';
+        $('duelShare').querySelector('span').textContent='Send score';
+        $('duelCopy').textContent='Copy score link';
+        $('duelFooter').hidden=false;
+        $('duelReview').textContent='Review board';
+        $('duelRematch').textContent='New challenge';
+        $('duelRematch').onclick=()=>setup();
+      }
+      function failure(){
+        if(other)return;
+        failed=true;
+        if(waitingNow())action();
+      }
+      function accept(result){
+        try{other=unpack(list,result)}catch{failure();return}
+        remember(round,result,sum(other));
+        if(historyMulti&&$('historyDialog').open&&!$('historyOverview').hidden)rebuildHistory();
+        if(shownRound!==round||mode!=='review')return;
+        button.textContent='Compare';
+        if(waitingNow())action();
+      }
+      button.onclick=action;button.textContent='Results';
+      if(peer!=null)accept(peer);
+      if(cloud&&(!other||!archive)){
+        stopExchange=cloud.exchange(id,seat,bits,accept,failure,round.match.guest);
+      }else if(!cloud)failure();
+      if(!archive)action();
+    }
+    async function openShared(payload,v){
+      if(!/^2\.[0-9a-f]{32}\.[A-Za-z0-9_-]{22,34}(?:\.[ab]\.[A-Za-z0-9_-]{0,3000})?$/.test(payload))throw Error();
+      const [,id,data,sender,bits]=payload.split('.'),grid=readGrid(data);
+      await historyReady;
+      if(navigator.onLine)await Promise.race([restored,new Promise(done=>setTimeout(done,2800))]);
+      try{dictionaryWords=await TrainerWords.words()}
+      catch{if(v===viewToken){show(null,'Dictionary unavailable');note('Reconnect and open the challenge link again.')}return}
+      if(!dialog.open||v!==viewToken)return;
+      const local=attemptsFor(grid).find(r=>r.shareId===id);
+      const friend=bits!=null?unpack([...TrainerWords.solve(grid,dictionaryWords)].sort(),bits):null;
+      if(local){
+        if(sender&&sender!==local.match.seat)remember(local,bits,sum(friend));
+        dialog.close();
+        if(stage.classList.contains('learning'))$('playTab').click();
+        await load(false,{round:local,reviewOnly:true});
+        if(shownRound===local)$('challengeAgain').click();
+        return;
+      }
+      const seat=read('outgoing-'+id,false)?'a':sender==='b'?'a':'b';
+      received={grid,id,seat};
+      if(sender&&sender!==seat)received.peer=bits;
+      show('duelInvite','Friend challenge');
+      $('inviteInfo').textContent=titleFor(Math.sqrt(grid.length))+' · 1:20 · Starter dictionary';
+    }
     function start(match){
       if(mode==='playing'||!dialog.open)return;
-      const grid=match?match.grid:choose('simulated',chosen).grid;
-      active=match?{id:match.id,opponent:match.host}:{id:code()};
+      const {grid,id,seat}=match;
+      active=seat?{id,seat,guest:!user}:{id,opponent:match.host};
+      if(match.peer!=null)active.peer=match.peer;
+      if(read('sent-board',null)?.id===id)store('sent-board',null);
       if(stage.classList.contains('learning'))$('playTab').click();
       dialog.close();
       load(false,{round:{grid,duration:80,source:'simulated'},challenge:true});
     }
     $('startDuel').onclick=async()=>{
+      if(!draft?.sent)return;
       const v=viewToken;
       $('startDuel').disabled=true;
       $('duelNote').hidden=true;
       try{
         await historyReady;
         dictionaryWords=await TrainerWords.words();
-        if(v===viewToken)start(null);
+        if(v===viewToken)start(draft);
       }catch{note('Reconnect to load the Starter dictionary, then try again.')}
-      finally{$('startDuel').disabled=false}
+      finally{if(v===viewToken)$('startDuel').disabled=false}
     };
-    $('sendCurrent').onclick=()=>send(shownRound);
-    $('challenge').onclick=()=>setup();
+    $('challenge').onclick=()=>setup(size,true);
     $('acceptDuel').onclick=()=>start(received);
     function finish(round){
       if(active){
         round.shareId=active.id;round.match=active;
+        if(active.peer!=null){round.peer=active.peer;delete active.peer}
         active=null;
       }else if(round.duration===80&&round.source==='simulated')round.shareId=code();
     }
     function reviewRound(round,archive){
+      stopExchange?.();stopExchange=null;
+      if(round.match?.seat)return sharedRound(round,archive);
       const button=$('challengeAgain'),reply=round.shareId&&(replies.get(round.shareId)||read('reply-'+round.shareId,null));
       const guest=round.match?.opponent!==undefined;
       const action=()=>{
@@ -1249,6 +1590,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
       show(null,'Opening challenge…');
       const v=viewToken;
       try{
+        if(payload.startsWith('2.')){await openShared(payload,v);return}
         if(payload.length>6000||!/^1\.[0-9a-f]{12}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*(\.[A-Za-z0-9_-]*)?$/.test(payload))throw Error();
         const [,id,data,host,reply]=payload.split('.'),grid=readGrid(data);
         await historyReady;
@@ -1316,12 +1658,12 @@ function makeSortMenu(id,restore,defaultColumn,changed){
             });
             if(!updated)return retry();
           }
-          $('learnStyle').href='./learn.css?v=12-current';
+          $('learnStyle').href='./learn.css?v=14-current';
         }
       }
     }
     const script=document.createElement('script');
-    script.src='./learn.js?v=12';
+    script.src='./learn.js?v=14';
     script.onload=()=>{if(window.ratesReady)tab.disabled=false;else retry()};
     script.onerror=retry;
     document.head.append(script);
