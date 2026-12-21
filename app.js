@@ -236,6 +236,8 @@ function makeSortMenu(id,restore,defaultColumn,changed){
       const tx=historyDb.transaction('rounds','readwrite');
       tx.objectStore('rounds').add(round);
       tx.onabort=fallback;
+      // Start committing before the page can be closed or put in the background.
+      tx.commit?.();
     }catch{fallback()}
   }
   const attemptsFor=grid=>rounds.get(grid)||[];
