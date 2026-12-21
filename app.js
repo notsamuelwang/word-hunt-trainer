@@ -314,7 +314,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     for(let i=attempts.length-1;i>=0;i--){
       const r=attempts[i],button=element('button',undefined,'attempt');
       const info=element('span',undefined,'history-meta');
-      info.append(element('small','#'+(i+1)+' · '+formatDate.format(r.at)),element('strong',format(r.score)+' pts'),
+      info.append(element('small','#'+(i+1)+' · '+formatDate.format(r.at)+(r.match?' · Challenge':'')),element('strong',format(r.score)+' pts'),
         element('span',format(r.found.length)+' found · '+modeLabel(r)+' · '+Math.floor(r.seconds/60)+':'+String(r.seconds%60).padStart(2,'0')));
       button.append(info,element('span','Review ›','see-round'));
       button.onclick=()=>openRound(r,true);
@@ -369,6 +369,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     if(value!=='review')reviewVersion++;
     mode = value;
     stage.dataset.mode = mode;
+    $('maxScore').hidden=$('maxWords').hidden=mode!=='review';
     for(const id of ['ready','playing']) $(id).hidden = mode !== id;
     $('summary').hidden = $('sortReview').hidden = mode !== 'review';
     for (const tile of tiles) tile.disabled = mode === 'review';
@@ -604,16 +605,16 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     line.setAttribute('points',path.map(i=>[(i%size+.5)*100/size,(Math.floor(i/size)+.5)*100/size].join(',')).join(' '));
   }
   function tapControls(visible) { $('clear').hidden = $('submit').hidden = !visible; }
-  function choose(source){
+  function choose(source,n=size){
     let choice;
     if(source==='simulated'){
       let grid;
-      do {grid=TrainerWords.generate(size)} while(seen.has(grid));
+      do {grid=TrainerWords.generate(n)} while(seen.has(grid));
       choice={grid};
     }else{
       // Rotate through fixed layouts, including across page reloads.
-      const pool=(source==='personal'?personal:starter).filter(b=>b.grid.length===size*size);
-      const key='next-'+source+'-'+size;
+      const pool=(source==='personal'?personal:starter).filter(b=>b.grid.length===n*n);
+      const key='next-'+source+'-'+n;
       let index=Number(read(key,0))%pool.length;
       if(pool[index].grid===layout?.grid&&pool.length>1)index=(index+1)%pool.length;
       choice=pool[index];
@@ -628,7 +629,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
   function syncSize(){
     for(const b of document.querySelectorAll('[data-size]'))b.setAttribute('aria-pressed',String(Number(b.dataset.size)===size));
   }
-  async function load(retry=false,{round,reviewOnly=false}={}) {
+  async function load(retry=false,{round,reviewOnly=false,challenge=false}={}) {
     clearInterval(tick);drag=null;
     const token=++loadToken;
     const target=round||(retry?layout:null);
@@ -682,7 +683,11 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     syncSize();
     setMode('ready'); counters(); clock(duration*1000); draw([]);tapControls(false);
     const prior=attemptsFor(layout.grid);
-    if(reviewOnly){
+    stage.querySelector('h1').textContent=challenge?'Challenge':'Word Trainer';
+    if(challenge){
+      seen.add(layout.grid);
+      begin();message('Find a word');
+    }else if(reviewOnly){
       showReview(round,true);
     }else if(offline){
       message('Offline · fixed board');
@@ -934,20 +939,25 @@ function makeSortMenu(id,restore,defaultColumn,changed){
       grid:layout.grid,at:Date.now(),duration,seconds:duration?Math.min(duration,elapsed):elapsed,
       found:[...submitted],score:total,possible:answers.size,source:layout.source
     };
+    challenges.finish(round);
     saveRound(round);
     const key=recordKey(layout.source);
     if(total>read(key,0))store(key,total);
     showReview(round);
     // A timer that expired away from the page should not take over other audio.
     if(audio)tone(418,.4);
+    challenges.afterRound();
   }
   function showReview(round,archive=false){
     shownRound=round;
     setMode('review');
+    $('maxScore').textContent='Max '+format(challenges.sum(answers));
+    $('maxWords').textContent='of '+format(answers.size);
     updateBoardScores(archive);
     $('found').textContent='Found · '+submitted.size;
     $('missed').textContent='Missed · '+(answers.size-submitted.size);
     review(submitted.size===answers.size?'found':'missed');
+    challenges.reviewRound(round,archive);
   }
   $('found').onclick=()=>review('found');$('missed').onclick=()=>review('missed');
   $('retry').onclick=()=>load(true);
@@ -1009,8 +1019,255 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     if(document.hidden)leavePage();
     else expired();
   });
+  // A friendly challenge travels in the link fragment, without an account or a
+  // server. Version 1 uses the Starter dictionary and the 80-second timer.
+  const challenges=(()=>{
+    const dialog=$('challengeDialog');
+    const sizes=[...document.querySelectorAll('[data-duel-size]')];
+    const replies=new Map();
+    let chosen=4,active,link,linkText,waiting,received,viewToken=0;
+    const titleFor=n=>n+'×'+n;
+    const code=()=>Array.from(crypto.getRandomValues(new Uint8Array(6)),n=>n.toString(16).padStart(2,'0')).join('');
+    const sum=words=>Array.from(words).reduce((n,w)=>n+points(w),0);
+    const encode=s=>btoa(s).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
+    const decode=s=>atob(s.replaceAll('-','+').replaceAll('_','/'));
+    // A bit per legal answer keeps even a long list of found words compact.
+    // Scores are always recomputed from words legal on the shared grid.
+    function packWords(list,found){
+      const mask=new Uint8Array(Math.ceil(list.length/8));
+      list.forEach((w,i)=>{if(found.has(w))mask[i>>3]|=1<<(i&7)});
+      return encode(String.fromCharCode(...mask));
+    }
+    function unpack(list,bits){
+      const bytes=decode(bits);
+      if(bytes.length!==Math.ceil(list.length/8))throw Error();
+      const found=new Set(list.filter((w,i)=>bytes.charCodeAt(i>>3)&(1<<(i&7))));
+      if(packWords(list,found)!==bits)throw Error();
+      return found;
+    }
+    function readGrid(data){
+      const grid=decode(data);
+      if(!/^(?:[A-Z]{16}|[A-Z]{25})$/.test(grid)||encode(grid)!==data)throw Error();
+      const vowels=[...grid].filter(c=>'AEIOU'.includes(c)).length;
+      if(vowels<4)throw Error();
+      for(const c of new Set(grid)){
+        const count=grid.split(c).length-1;
+        if(count>2&&(vowels!==5||!'AEIOU'.includes(c)))throw Error();
+      }
+      return grid;
+    }
+    function show(section,title){
+      viewToken++;
+      $('duelTitle').textContent=title;
+      for(const id of ['duelSetup','duelInvite','duelSend','duelCompare'])$(id).hidden=id!==section;
+      for(const id of ['duelLinks','duelFooter','duelNote','duelURL'])$(id).hidden=true;
+      if(!dialog.open)dialog.showModal();
+      dialog.scrollTop=0;
+    }
+    function note(text){
+      $('duelNote').hidden=false;$('duelNote').textContent=text;
+    }
+    function shareLink(payload,isResult){
+      const base=location.protocol==='file:'?'https://notsamuelwang.github.io/word-hunt-trainer/':new URL('./',location.href).href;
+      link=base+'#challenge='+payload;
+      linkText=isResult?'Our Word Trainer results':'Can you beat my '+titleFor(size)+' board in 80 seconds?';
+      $('duelURL').value=link;
+      $('duelLinks').hidden=false;
+      $('duelShare').hidden=typeof navigator.share!=='function';
+      $('duelShare').querySelector('span').textContent=isResult?'Send results':'Share link';
+      $('duelCopy').textContent=isResult&&$('duelShare').hidden?'Copy results link':'Copy link';
+      $('linkHint').textContent=isResult?'Send this link back to share both scores and word lists.':'Anyone with this link can play and compare words.';
+    }
+    $('duelCopy').onclick=async()=>{
+      const v=viewToken,url=link;
+      try{
+        await navigator.clipboard.writeText(url);
+        if(v===viewToken)$('linkHint').textContent='Copied! Paste the link into a message.';
+      }catch{
+        if(v!==viewToken)return;
+        const field=$('duelURL');field.hidden=false;field.focus();field.select();
+        field.setSelectionRange(0,url.length);
+        $('linkHint').textContent='Copy the selected link and send it to your friend.';
+      }
+    };
+    $('duelShare').onclick=async()=>{
+      const v=viewToken;
+      try{await navigator.share({title:'Word Trainer',text:linkText,url:link})}
+      catch(e){if(v===viewToken&&e.name!=='AbortError')$('linkHint').textContent='Use Copy link to share in a message.'}
+    };
+    function selectSize(n){
+      chosen=n;
+      for(const b of sizes)b.setAttribute('aria-pressed',String(Number(b.dataset.duelSize)===n));
+      $('startDuel').textContent='Start '+titleFor(n)+' · 1:20';
+      $('sendCurrent').hidden=mode!=='review'||!shownRound.shareId||n!==size||!!shownRound.match;
+    }
+    sizes.forEach(b=>b.onclick=()=>selectSize(Number(b.dataset.duelSize)));
+    function setup(n=size){
+      show('duelSetup','Challenge a friend');
+      selectSize(n);
+      $('sendCurrent').textContent='Use my last score · '+format(total||0)+' pts';
+    }
+    function send(round){
+      show('duelSend','Challenge ready');
+      $('sendInfo').replaceChildren(element('strong',titleFor(size)+' · '+format(round.score)+' pts'),
+        element('small','Max '+format(sum(answers))+' · '+format(round.found.length)+' of '+format(answers.size)+' words'));
+      const host=packWords([...answers].sort(),new Set(round.found));
+      shareLink(['1',round.shareId,encode(round.grid),host].join('.'),false);
+      $('duelFooter').hidden=false;
+      $('duelReview').textContent='Review board';
+      $('duelRematch').textContent='New challenge';
+      $('duelRematch').onclick=()=>setup();
+    }
+    function compare(match,role,local){
+      const {grid,list,first,second}=match,n=Math.sqrt(grid.length);
+      const a=role===2?second:first,b=role===2?first:second;
+      const names=role?['You','Friend']:['Player 1','Player 2'];
+      const x=sum(a),y=sum(b);
+      show('duelCompare',x===y?'It’s a tie':role?(x>y?'You won!':'Friend won'):names[x>y?0:1]+' won');
+      const cards=$('duelCards');
+      cards.replaceChildren();
+      [a,b].forEach((set,i)=>{
+        const card=element('div',undefined,'duel-card');
+        card.classList.toggle('winner',i?y>x:x>y);
+        card.append(element('span',names[i]),element('strong',format(i?y:x)),element('small',format(set.size)+' found'));
+        cards.append(card);
+      });
+      $('duelVerdict').textContent=titleFor(n)+' · Max '+format(sum(list))+' · '+(x===y?'Even scores':format(Math.abs(x-y))+' pts apart');
+      const groups=[[],[],[],[]];
+      for(const w of list)groups[a.has(w)?(b.has(w)?2:0):(b.has(w)?1:3)].push(w);
+      const tabs=$('duelTabs'),words=$('duelWords');
+      tabs.replaceChildren();
+      const labels=role?['You only','Friend only','Both','Missed']:['P1 only','P2 only','Both','Missed'];
+      function display(i){
+        [...tabs.children].forEach((t,j)=>t.setAttribute('aria-pressed',String(i===j)));
+        const fragment=document.createDocumentFragment();
+        for(const w of groups[i].sort((a,b)=>b.length-a.length)){
+          const row=element(local?'button':'div',undefined,'duel-word');
+          row.append(element('b',w),element('span',format(points(w))));
+          if(local)row.onclick=async()=>{
+            dialog.close();
+            const filter=submitted.has(w)?'found':'missed';
+            await review(filter);
+            if(mode!=='review'||shownRound!==local||activeFilter!==filter)return;
+            const word=$('words').querySelector('[data-word="'+w+'"]');
+            if(word){word.click();word.scrollIntoView({block:'nearest'})}
+          };
+          fragment.append(row);
+        }
+        if(!groups[i].length)fragment.append(element('p','No words in this group.'));
+        words.replaceChildren(fragment);words.scrollTop=0;
+      }
+      labels.forEach((label,i)=>{
+        const tab=element('button',label);
+        tab.append(element('b',format(groups[i].length)));
+        tab.onclick=()=>display(i);
+        tabs.append(tab);
+      });
+      display(groups[1].length?1:groups[0].length?0:groups[2].length?2:3);
+      if(role===2)shareLink(match.payload,true);
+      $('duelFooter').hidden=false;
+      $('duelReview').textContent=local?'Review board':'Done';
+      $('duelRematch').textContent='Rematch';
+      $('duelRematch').onclick=()=>setup(n);
+    }
+    function start(match){
+      if(mode==='playing'||!dialog.open)return;
+      const grid=match?match.grid:choose('simulated',chosen).grid;
+      active=match?{id:match.id,opponent:match.host}:{id:code()};
+      if(stage.classList.contains('learning'))$('playTab').click();
+      dialog.close();
+      load(false,{round:{grid,duration:80,source:'simulated'},challenge:true});
+    }
+    $('startDuel').onclick=async()=>{
+      const v=viewToken;
+      $('startDuel').disabled=true;
+      $('duelNote').hidden=true;
+      try{
+        await historyReady;
+        dictionaryWords=await TrainerWords.words();
+        if(v===viewToken)start(null);
+      }catch{note('Reconnect to load the Starter dictionary, then try again.')}
+      finally{$('startDuel').disabled=false}
+    };
+    $('sendCurrent').onclick=()=>send(shownRound);
+    $('challenge').onclick=()=>setup();
+    $('acceptDuel').onclick=()=>start(received);
+    function finish(round){
+      if(active){
+        round.shareId=active.id;round.match=active;
+        active=null;
+      }else if(round.duration===80&&round.source==='simulated')round.shareId=code();
+    }
+    function reviewRound(round,archive){
+      const button=$('challengeAgain'),reply=round.shareId&&(replies.get(round.shareId)||read('reply-'+round.shareId,null));
+      const guest=round.match?.opponent!==undefined;
+      const action=()=>{
+        const list=[...answers].sort(),own=new Set(round.found);
+        const key=guest?round.match.opponent:reply;
+        if(key!=null){
+          try{
+            const other=unpack(list,key),first=guest?other:own,second=guest?own:other;
+            const payload=['1',round.shareId,encode(round.grid),packWords(list,first),packWords(list,second)].join('.');
+            compare({grid:round.grid,list,first,second,payload},guest?2:1,round);
+          }catch{invalid()}
+        }else if(round.match)send(round);
+        else setup();
+      };
+      button.textContent=guest||reply!=null?'Compare':round.match?'Send link':'Challenge';
+      button.onclick=action;
+      if(!archive&&round.match)action();
+    }
+    function invalid(){
+      show(null,'Challenge unavailable');
+      note('This link is incomplete or incompatible. Ask your friend to copy the full link again.');
+    }
+    async function receive(){
+      if(!location.hash.startsWith('#challenge='))return;
+      if(mode==='playing'){waiting=true;return}
+      const payload=location.hash.slice('#challenge='.length);
+      try{history.replaceState(null,'',location.pathname+location.search)}catch{}
+      for(const d of document.querySelectorAll('dialog[open]'))d.close();
+      show(null,'Opening challenge…');
+      const v=viewToken;
+      try{
+        if(payload.length>6000||!/^1\.[0-9a-f]{12}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*(\.[A-Za-z0-9_-]*)?$/.test(payload))throw Error();
+        const [,id,data,host,reply]=payload.split('.'),grid=readGrid(data);
+        await historyReady;
+        try{dictionaryWords=await TrainerWords.words()}
+        catch{if(v===viewToken){show(null,'Dictionary unavailable');note('Reconnect and open the challenge link again.')}return}
+        if(!dialog.open||v!==viewToken)return;
+        const list=[...TrainerWords.solve(grid,dictionaryWords)].sort();
+        const first=unpack(list,host);
+        const local=attemptsFor(grid).find(r=>r.shareId===id);
+        const guest=local?.match?.opponent!==undefined;
+        if(local&&(guest?local.match.opponent:packWords(list,new Set(local.found)))!==host)throw Error();
+        if(reply!==undefined){
+          const second=unpack(list,reply);
+          if(!local){compare({grid,list,first,second,payload},0,null);return}
+          if(guest&&packWords(list,new Set(local.found))!==reply)throw Error();
+          if(!guest){replies.set(id,reply);store('reply-'+id,reply)}
+        }
+        if(local){
+          dialog.close();
+          if(stage.classList.contains('learning'))$('playTab').click();
+          await load(false,{round:local,reviewOnly:true});
+          if(shownRound===local)$('challengeAgain').click();
+          return;
+        }
+        received={grid,id,host};
+        show('duelInvite','Friend challenge');
+        $('inviteInfo').textContent=titleFor(Math.sqrt(grid.length))+' · 1:20 · Starter dictionary';
+      }catch{if(v===viewToken)invalid()}
+    }
+    dialog.addEventListener('close',()=>{if(!dialog.open)viewToken++});
+    window.addEventListener('hashchange',receive);
+    function afterRound(){
+      if(waiting){waiting=false;receive()}
+    }
+    return {receive,finish,reviewRound,afterRound,sum};
+  })();
   const historyReady=readHistory();
-  soundSwitch();syncSize();load();
+  soundSwitch();syncSize();load().then(challenges.receive);
   // Keep the Learn controls and script on the same version. Older workers ignore
   // query strings and serve their cached script until the new worker takes over.
   async function startLearn(){
@@ -1040,12 +1297,12 @@ function makeSortMenu(id,restore,defaultColumn,changed){
             });
             if(!updated)return retry();
           }
-          $('learnStyle').href='./learn.css?v=8-current';
+          $('learnStyle').href='./learn.css?v=11-current';
         }
       }
     }
     const script=document.createElement('script');
-    script.src='./learn.js?v=8';
+    script.src='./learn.js?v=11';
     script.onload=()=>{if(window.ratesReady)tab.disabled=false;else retry()};
     script.onerror=retry;
     document.head.append(script);

@@ -271,3 +271,89 @@ html:has(#longer[open]){overflow:hidden}
  #boardOverview .mini-board{--mini:82px}
  #replayBoard,#attemptList{margin-top:8px}
 }
+
+/* Challenge and post-round totals */
+#ready{gap:clamp(6px,2vw,12px)}
+#ready .switch{flex:1 1 0;max-width:168px;min-width:0}
+#ready .switch button{min-width:0;flex:1}
+#ready #shuffle{flex:none}
+#challenge{padding:0 clamp(10px,3vw,19px);gap:6px;font-size:clamp(14px,4vw,17px)}
+#challenge svg{width:19px;height:19px}
+#summary .actions{gap:7px}
+#summary .actions button{white-space:nowrap;gap:5px;font-size:clamp(13px,3.7vw,16px)}
+#summary .actions button svg{width:18px;height:18px}
+#summary .actions #retry{flex:.78}
+#summary .actions #next{flex:1.12}
+#game[data-mode=review] .stat small{display:block;font:700 clamp(10px,2.9vw,12px)/1.15 system-ui;letter-spacing:0;color:#ffe5a1;white-space:nowrap}
+#game[data-mode=review] .stat b{display:block;line-height:1.08;letter-spacing:-.03em}
+#game[data-mode=review] .stat span{display:block;line-height:1.2;letter-spacing:.055em}
+#game[data-mode=review]:not(.learning){
+ --statHeight:max(50px,calc(var(--side)*.30));row-gap:6px;
+ grid-template-rows:auto var(--statHeight) max(40px,calc(var(--side) - var(--statHeight) - 54px)) 42px minmax(0,1fr)
+}
+#game[data-mode=review] #message{padding:4px 3px}
+#challengeDialog{width:min(94vw,410px);padding:clamp(14px,4.6vw,22px);max-height:92dvh;overscroll-behavior:contain}
+#challengeDialog .round{flex:none}
+#duelTitle{font-size:clamp(19px,5.2vw,22px)}
+#challengeDialog p{line-height:1.45;margin:12px 0 17px;color:#e7f1d9}
+#challengeDialog small{display:block;margin-top:11px;color:#c9e5c1;font:550 12px/1.35 system-ui;text-align:center}
+#duelSizes,#duelCards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0 17px}
+#duelSizes button,.duel-card,.duel-banner{padding:12px;border-radius:15px;border:1px solid #e2fabe40;background-color:#0f352ac2;text-align:center}
+#duelSizes button{display:flex;align-items:center;justify-content:center;gap:10px;font-size:21px;font-weight:850}
+#duelSizes button svg{width:40px;height:40px}
+#challengeDialog .gold,#challengeDialog .soft{font-size:clamp(13px,3.7vw,16px);padding:0 9px;gap:5px}
+#sendCurrent{margin-top:10px}
+.duel-banner{margin-top:12px;color:#ffe4a2;font-weight:800;font-size:15px}
+.duel-actions,#duelFooter{display:flex;gap:8px;margin-top:12px}
+.duel-actions button,#duelFooter button{flex:1 1 auto}
+.duel-actions button svg{width:18px;height:18px}
+#duelURL{margin-top:12px;display:block;border:1px solid #d3efa854;background:#143b2d;border-radius:9px;color:#fff0bd;width:100%;padding:10px;font-size:16px;user-select:text;-webkit-user-select:text}
+#duelNote{margin:10px 0;color:#ffe5a0;line-height:1.45;font-size:14px}
+#duelCards{margin-bottom:8px}
+.duel-card{font-size:14px;font-weight:750;padding:10px}
+.duel-card.winner{border:2px solid #ffda81;background:linear-gradient(140deg,#425f32,#244f31);padding:9px}
+.duel-card strong{display:block;font-size:clamp(22px,6.7vw,29px);font-weight:850;color:#ffe5a5;line-height:1.2;font-variant-numeric:tabular-nums}
+#challengeDialog .duel-card small{margin-top:2px}
+#duelVerdict{font-size:13px;color:#f4edca;font-weight:650;text-align:center}
+#duelTabs{display:grid;grid-template-columns:1.1fr 1.35fr .85fr 1fr;gap:3px;margin:13px 0 7px;background:#143b2d;box-shadow:inset 0 1px 4px #09251d73;border-radius:14px;padding:4px}
+#duelTabs button{padding:5px 0;border-radius:11px;white-space:nowrap;font-size:clamp(10px,2.9vw,12px)}
+#duelTabs b{display:block;font-size:14px}
+#duelWords{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;gap:3px;overflow:auto;overscroll-behavior:contain;height:clamp(102px,20dvh,190px);padding:4px;border-radius:13px;background:#0d352ab3;scrollbar-width:thin}
+#duelWords p{grid-column:1/-1;text-align:center}
+.duel-word{display:flex;align-items:center;justify-content:space-between;min-height:38px;gap:3px;padding:5px 6px;border-radius:9px;background:#ddffc10c;font:650 13px/1.2 system-ui;text-align:left;flex-wrap:wrap}
+.duel-word b{overflow-wrap:anywhere}
+.duel-word span{font-size:11px;color:#ffde92}
+@media(max-width:360px),(orientation:landscape) and (max-height:560px){
+ #challenge svg,#summary .actions button svg{display:none}
+ #ready .switch button{font-size:14px}
+ #game[data-mode=review] .stat b{font-size:17px}
+ #game[data-mode=review] #message{font-size:14px;padding:3px}
+ #game[data-mode=review] #message span{font-size:11px}
+ #summary .actions button{font-size:13px}
+ #duelSizes button{padding:10px 6px;font-size:19px}
+}
+@media(orientation:landscape) and (max-height:560px){
+ #ready{gap:5px}
+ #challenge{padding:0 8px;font-size:13px}
+ #game[data-mode=review]:not(.learning){grid-template-rows:auto 1fr auto auto}
+ #game[data-mode=review] .stat{display:block}
+ #game[data-mode=review] .stat span,#game[data-mode=review] .stat b{display:inline-block}
+ #game[data-mode=review] .stat span{font-size:9px;margin-right:3px}
+ #game[data-mode=review] .stat b{font-size:15px}
+}
+
+#duelSend .duel-banner small{margin-top:4px}
+#duelSizes button svg{flex:none}
+#duelCompare:not([hidden]) + #duelLinks #duelCopy{white-space:nowrap}
+@media(max-width:360px),(max-height:640px){
+ #challengeDialog{padding:12px}
+ #challengeDialog .duel-actions button svg{display:none}
+ #duelCards{margin:6px 0}
+ .duel-card{padding:7px}
+ .duel-card.winner{padding:6px}
+ #duelTabs{margin:8px 0 5px}
+ #duelWords{height:clamp(84px,16dvh,124px)}
+ .duel-actions,#duelFooter{margin-top:8px}
+ #challengeDialog small{margin-top:6px}
+ #inviteInfo{font-size:14px;padding:11px 5px}
+}
