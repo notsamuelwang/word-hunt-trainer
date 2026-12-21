@@ -390,10 +390,11 @@ function makeSortMenu(id,restore,defaultColumn,changed){
   }
   function mediaPlayback(active){
     if(!supportsMedia)return;
-    const use=active&&$('playback').checked;
+    // Only request exclusive audio for effects when the user chose that mode.
     try{
-      if(use||mediaMode)navigator.audioSession.type=use?'playback':'auto';
-      mediaMode=use;
+      if(active)navigator.audioSession.type=$('playback').checked?'playback':'ambient';
+      else if(mediaMode)navigator.audioSession.type='auto';
+      mediaMode=active;
     }catch{}
   }
   function closeAudio(){
@@ -427,7 +428,9 @@ function makeSortMenu(id,restore,defaultColumn,changed){
         limit.curve=curve;
         output.connect(limit).connect(ctx.destination);
         ctx.onstatechange=()=>{
-          if(audio===ctx&&ctx.state==='running'){stalledSince=null;playPending()}
+          if(audio!==ctx)return;
+          if(ctx.state==='running'){stalledSince=null;playPending()}
+          else if(ctx.state==='interrupted')stalledSince??=performance.now();
         };
       }
       if(audio.state==='suspended'||audio.state==='interrupted'){
@@ -532,15 +535,20 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     },650);
   };
   function resumeOnGesture(){
-    if(audio||mode==='playing')unlockAudio(true);
+    // Opening settings or muting after a switch should never start audio.
+    if(pendingNote)unlockAudio(true);
   }
   // Some mobile browsers only grant audio access when the finger lifts.
   for(const type of ['touchend','pointerup','keydown']){
     document.addEventListener(type,resumeOnGesture,{capture:true,passive:true});
   }
-  window.addEventListener('pagehide',closeAudio);
-  window.addEventListener('pageshow',()=>{if(audio)unlockAudio()});
-  window.addEventListener('focus',()=>{if(audio)unlockAudio()});
+  function leavePage(){
+    // An interrupted swipe may never send pointerup or pointercancel.
+    if(drag)clearTrail();
+    closeAudio();
+  }
+  window.addEventListener('pagehide',leavePage);
+  window.addEventListener('pageshow',()=>{if(!document.hidden)expired()});
   function message(text,effect='plain') {
     clearTimeout(notice);
     const label=$('message');
@@ -930,7 +938,8 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     const key=recordKey(layout.source);
     if(total>read(key,0))store(key,total);
     showReview(round);
-    tone(418,.4);
+    // A timer that expired away from the page should not take over other audio.
+    if(audio)tone(418,.4);
   }
   function showReview(round,archive=false){
     shownRound=round;
@@ -997,8 +1006,8 @@ function makeSortMenu(id,restore,defaultColumn,changed){
   };
   $('sound').onclick=toggleSound;
   document.addEventListener('visibilitychange',()=>{
-    if(document.hidden)closeAudio();
-    else expired()
+    if(document.hidden)leavePage();
+    else expired();
   });
   const historyReady=readHistory();
   soundSwitch();syncSize();load();
