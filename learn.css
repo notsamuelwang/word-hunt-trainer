@@ -207,3 +207,19 @@ html:has(#longer[open]){overflow:hidden}
  #summary{grid-area:2/2/5/3;gap:6px;margin-top:0}
  #summary .actions button{font-size:14px;min-height:40px}
 }
+
+/* Extension priority stays independent of the order within each section. */
+#extensionOptions{min-width:0;padding:0;border:0;margin:12px 0 16px}
+#extensionOptions legend{padding:0 0 7px;font-size:15px;font-weight:750;color:#e1efd8}
+#extensionOptions>div{display:flex;gap:3px;background:#0e3026;border:1px solid #cce4ac45;border-radius:15px;padding:3px}
+#extensionOptions label{position:relative;display:grid;place-items:center;min-height:40px;flex:1;border-radius:11px;cursor:pointer;font:700 15px/1.2 system-ui}
+#extensionOptions input{position:absolute;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+#extensionOptions label:has(:checked){background:linear-gradient(#fff0ba,#f3c873);color:#372b12;box-shadow:0 2px 0 #a5702e}
+#extensionOptions label:has(:focus-visible){outline:3px solid #ffe071;outline-offset:2px}
+#extensionHelp{display:block;font:500 13px/1.35 system-ui;color:#dfefd7;margin-top:8px}
+#reviewSettings p{margin:10px 0 16px}
+#words h3{border-radius:0;text-align:left;padding:5px 8px;background:#224f3d;letter-spacing:.02em}
+#words h3:not(:first-child),#rates tr+tr td.length-label,#longerList div+h3{border-top:3px solid #ffdb80}
+#words h3.section-start{color:#fff3c7;background:#355d3d}
+#words h3.section-start:not(:first-child){border-top-width:4px}
+#longerList div+h3{border-radius:0 0 9px 9px}

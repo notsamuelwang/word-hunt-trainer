@@ -95,25 +95,26 @@ const TrainerWords = (() => {
 function makeSortMenu(id,restore,defaultColumn,changed){
   const $=id=>document.getElementById(id);
   const box=$(id), longer=id==='longerSort';
-  const primary=makeRow('Sort by',false);
-  const secondary=makeRow('Then by',true);
-  function makeRow(label,second){
+  const review=id==='missedSort'||id==='foundSort';
+  const primary=makeRow('Sort by','By','column','desc',defaultColumn);
+  // Keep each tie-breaker independent when switching between length and frequency.
+  const rateTie=review?makeRow('Then by','Tie','rateThen','rateDesc','word'):null;
+  const secondary=makeRow('Then by','Then','thenBy','thenDesc',longer?'position':'word');
+  function makeRow(label,suffix,field,direction,fallback){
     const row=$('sortRow').content.firstElementChild.cloneNode(true);
     const select=row.querySelector('select'), button=row.querySelector('button');
-    const field=second?'thenBy':'column',direction=second?'thenDesc':'desc';
-    select.id=id+(second?'Then':'By');
+    select.id=id+suffix;
     row.querySelector('label').htmlFor=select.id;
     row.querySelector('label').textContent=label;
-    if(second){
+    if(suffix==='Tie'){
+      select.querySelectorAll('[value="4"],[value="5"]').forEach(option=>option.remove());
+    }else if(suffix==='Then'){
       select.querySelector('[value="length"]').remove();
       if(longer)select.add(new Option('Match position','position'),0);
-    }else if(id==='missedSort'){
-      select.add(new Option('Extensions','extension'),0);
     }else if(id==='foundSort'){
       select.add(new Option('Found order','sequence'),0);
     }
     const valid=[...select.options].some(opt=>opt.value===restore[field]);
-    const fallback=second?(longer?'position':'word'):defaultColumn;
     const column=valid?restore[field]:fallback;
     const desc=valid&&typeof restore[direction]==='boolean'?restore[direction]:byFrequency(column);
     const state={row,select,button,column,desc};
@@ -127,21 +128,24 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     state.desc=state.column===column?!state.desc:byFrequency(column);
     state.column=column;
     render();
-    changed({column:primary.column,desc:primary.desc,thenBy:secondary.column,thenDesc:secondary.desc});
+    const order={column:primary.column,desc:primary.desc,thenBy:secondary.column,thenDesc:secondary.desc};
+    if(rateTie){order.rateThen=rateTie.column;order.rateDesc=rateTie.desc}
+    changed(order);
   }
   function render(){
-    for(const {select,button,column,desc} of [primary,secondary]){
+    for(const {select,button,column,desc} of [primary,secondary,rateTie].filter(Boolean)){
       select.value=column;
-      const labels={word:['A–Z','Z–A'],length:['Short','Long'],position:['Early','Late'],extension:['First','Last'],sequence:['First','Last']};
+      const labels={word:['A–Z','Z–A'],length:['Short','Long'],position:['Early','Late'],sequence:['First','Last']};
       const [low,high]=labels[column]||['Low','High'];
       button.textContent=desc?high+' ↓':low+' ↑';
       const name=select.selectedOptions[0].textContent;
       button.setAttribute('aria-label','Reverse '+name+' order, currently '+(desc?'descending':'ascending'));
     }
     secondary.row.hidden=primary.column!=='length';
+    if(rateTie)rateTie.row.hidden=!byFrequency(primary.column);
   }
   render();
-  return {primary,secondary,select:column=>choose(primary,column)};
+  return {primary,secondary,rateTie,select:column=>choose(primary,column)};
 }
 
 (() => {
@@ -560,32 +564,50 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     if(e.key==='Backspace'){e.preventDefault();trail.pop();showTrail(true)}
     if(e.key==='Enter' && board.contains(e.target) && trail.length){e.preventDefault();submit()}
   });
+  // Previous versions combined extension priority and longest-first in one option.
+  const savedMissed=read('review-missed',{});
+  const legacy=!savedMissed.column||savedMissed.column==='extension';
+  const prior=legacy?(savedMissed.desc?'last':'first'):'off';
+  let extensionOrder=['first','off','last'].includes(savedMissed.extensions)?savedMissed.extensions:prior;
   const reviewMenus={};
-  for(const [filter,first] of [['missed','extension'],['found','sequence']]){
+  for(const [filter,first] of [['missed','length'],['found','sequence']]){
     const key='review-'+filter;
-    reviewMenus[filter]=makeSortMenu(filter+'Sort',read(key,{}),first,order=>{
+    const saved=filter==='missed'&&legacy?{column:'length',desc:true,thenBy:'word',thenDesc:false}:read(key,{});
+    reviewMenus[filter]=makeSortMenu(filter+'Sort',saved,first,order=>{
+      if(filter==='missed')order.extensions=extensionOrder;
       store(key,order);
       if(mode==='review'&&activeFilter===filter)review(filter);
     });
   }
+  for(const option of $('extensionOptions').querySelectorAll('input')){
+    option.checked=option.value===extensionOrder;
+    option.onchange=()=>{
+      extensionOrder=option.value;
+      store('review-missed',{...read('review-missed',{}),extensions:extensionOrder});
+      review('missed');
+    };
+  }
   $('sortReview').onclick=()=>$('reviewSettings').showModal();
-  function showOrder(filter,primary,secondary){
-    const grouped=primary.column==='length';
-    const {column,desc}=grouped?secondary:primary;
-    const labels={word:desc?'Z–A':'A–Z',extension:desc?'Extensions last':'Extensions first',
-      sequence:desc?'Last found':'First found','4':'4×4 '+(desc?'↓':'↑'),'5':'5×5 '+(desc?'↓':'↑')};
-    const metric=column==='4'||column==='5';
-    const label=(grouped?'Length '+(primary.desc?'↓':'↑')+' · ':'')+labels[column];
-    $('reviewOrder').textContent=metric&&!grouped?column+'×'+column+' frequency '+(desc?'↓':'↑'):label;
+  function showOrder(filter,primary,tie,metric){
+    const isMissed=filter==='missed';
+    const label=({column,desc})=>{
+      if(column==='word')return desc?'Z–A':'A–Z';
+      if(column==='sequence')return desc?'Last found':'First found';
+      return (column==='length'?'Length':column+'×'+column)+(desc?' ↓':' ↑');
+    };
+    const order=label(primary)+(tie?' · '+label(tie):'');
+    const priority=isMissed&&extensionOrder!=='off'?', extensions '+extensionOrder:'';
+    $('reviewOrder').textContent=order;
     $('reviewTitle').textContent='Sort '+filter+' words';
-    $('sortReview').setAttribute('aria-label','Sort '+filter+' words, '+label);
-    $('foundSort').hidden=filter!=='found';
-    $('missedSort').hidden=filter!=='missed';
-    let help='Tap an arrow to reverse the order.';
-    if(metric)help='Percentages show how often a word appeared on 10 million simulated '+column+'×'+column+' boards. A dash means no sightings.';
-    if(column==='extension')help='Extensions add one letter to the start or end of a word you found. Within each group, higher scores come first.';
-    if(column==='sequence')help='See your words in the order you found them. Tap the arrow to start with your last word.';
-    if(grouped)help='Words of the same length are grouped together. '+help;
+    $('sortReview').setAttribute('aria-label','Sort '+filter+' words'+priority+', '+order);
+    $('extensionOptions').hidden=!isMissed;
+    $('foundSort').hidden=isMissed;
+    $('missedSort').hidden=!isMissed;
+    let help='Tap the arrow to reverse the order.';
+    if(primary.column==='length')help='Group by length, then sort inside each length.';
+    else if(metric)help='Words with the same board count use the second sort.';
+    else if(primary.column==='sequence')help='Tap the arrow to switch between your first and last finds.';
+    if(metric)help+=' Rates use 10 million simulated '+metric+'×'+metric+' boards. A dash means no sightings.';
     $('reviewHelp').textContent=help;
   }
   // The Starter list is ordered by length, then by spelling. Look up only this
@@ -618,47 +640,67 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     list.replaceChildren();list.scrollTop=0;
     for(const id of ['found','missed'])$(id).setAttribute('aria-pressed',String(filter===id));
     const items=filter==='found'?[...submitted]:[...answers].filter(w=>!submitted.has(w));
-    const {primary,secondary}=reviewMenus[filter];
-    showOrder(filter,primary,secondary);
+    const {primary,secondary,rateTie}=reviewMenus[filter];
+    const byLength=primary.column==='length';
+    const byRate=primary.column==='4'||primary.column==='5';
+    const tie=byLength?secondary:byRate?rateTie:null;
+    const metric=byRate?primary.column:byLength&&secondary.column!=='word'?secondary.column:null;
+    showOrder(filter,primary,tie,metric);
+    const extensions=new Set();
+    if(filter==='missed'&&extensionOrder!=='off'){
+      for(const w of items){
+        if(submitted.has(w.slice(1))||submitted.has(w.slice(0,-1)))extensions.add(w);
+      }
+    }
     if(!items.length){
       message(filter==='found'?'No words found':'All words found');draw([]);return;
     }
-    const grouped=primary.column==='length';
-    const {column,desc}=grouped?secondary:primary;
-    const direction=desc?-1:1, lengthDirection=primary.desc?-1:1;
     const alpha=(a,b)=>a<b?-1:a>b?1:0;
-    let compare=alpha,frequency;
-    if(column==='4'||column==='5'){
+    let rates,frequency;
+    if(metric){
       draw([]);message('Loading rates…');
       try{
         const {stats,list:dictionary}=await TrainerWords.rates();
         if(version!==reviewVersion||mode!=='review')return;
-        const rates=new Map(items.map(w=>[w,stats[column][wordIndex(dictionary,w)]]));
-        compare=(a,b)=>rates.get(a)-rates.get(b);
+        rates=new Map(items.map(w=>[w,stats[metric][wordIndex(dictionary,w)]]));
         frequency=w=>TrainerWords.percent(rates.get(w),stats.boardsPerSize);
       }catch{
         if(version!==reviewVersion||mode!=='review')return;
         status.textContent='Frequencies unavailable. Showing A–Z until you reconnect and retry.';
         status.hidden=false;
-        compare=(a,b)=>direction*alpha(a,b);
       }
     }
-    if(column==='extension'){
-      const extendsFound=w=>submitted.has(w.slice(1))||submitted.has(w.slice(0,-1));
-      items.sort((a,b)=>direction*(Number(extendsFound(b))-Number(extendsFound(a)))||b.length-a.length||alpha(a,b));
-    }else if(column==='sequence'){
-      if(desc)items.reverse();
+    const compare=({column,desc})=>{
+      const sign=desc?-1:1;
+      if(column==='word')return (a,b)=>sign*alpha(a,b);
+      if(column==='length')return (a,b)=>sign*(a.length-b.length);
+      return rates?(a,b)=>sign*(rates.get(a)-rates.get(b)):alpha;
+    };
+    if(primary.column==='sequence'){
+      if(primary.desc)items.reverse();
     }else{
-      items.sort((a,b)=>(grouped&&lengthDirection*(a.length-b.length))||direction*compare(a,b)||alpha(a,b));
+      const first=compare(primary),second=tie?compare(tie):alpha;
+      const priority=extensionOrder==='last'?-1:1;
+      items.sort((a,b)=>{
+        if(extensions.has(a)!==extensions.has(b))return extensions.has(a)?-priority:priority;
+        return first(a,b)||second(a,b)||alpha(a,b);
+      });
     }
     const group=document.createDocumentFragment();
-    let length=0;
+    let previous;
     for(const w of items){
-      if(grouped&&length!==w.length){
-        length=w.length;
+      const extension=extensions.has(w);
+      const newSection=extensions.size>0&&(!previous||extension!==extensions.has(previous));
+      const newLength=byLength&&w.length!==previous?.length;
+      if(newSection||newLength){
+        // One full-width break even when the section and the length change together.
         const heading=document.createElement('h3');
-        heading.textContent=length+' letters';group.append(heading);
+        const section=newSection?(extension?'Extensions':'Other words'):'';
+        heading.textContent=[section,byLength?w.length+' letters':''].filter(Boolean).join(' · ');
+        if(newSection)heading.className='section-start';
+        group.append(heading);
       }
+      previous=w;
       const b=document.createElement('button'),text=document.createElement('b'),amount=document.createElement('span');
       b.dataset.word=w;text.textContent=w;
       amount.textContent=frequency?frequency(w):format(points(w));
@@ -767,12 +809,12 @@ function makeSortMenu(id,restore,defaultColumn,changed){
             });
             if(!updated)return retry();
           }
-          $('learnStyle').href='./learn.css?v=6-current';
+          $('learnStyle').href='./learn.css?v=7-current';
         }
       }
     }
     const script=document.createElement('script');
-    script.src='./learn.js?v=6';
+    script.src='./learn.js?v=7';
     script.onload=()=>{if(window.ratesReady)tab.disabled=false;else retry()};
     script.onerror=retry;
     document.head.append(script);

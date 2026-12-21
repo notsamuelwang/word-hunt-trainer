@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="./icon-180.png">
 <link rel="icon" href="./icon-192.png">
 <link rel="stylesheet" href="./style.css">
-<link rel="stylesheet" href="./learn.css?v=6" id="learnStyle">
+<link rel="stylesheet" href="./learn.css?v=7" id="learnStyle">
 <script src="./boards.js" defer></script>
 <script src="./search.js" defer></script>
 <script src="./app.js" defer></script>
@@ -115,6 +115,15 @@
 </template>
 <dialog id="reviewSettings" aria-labelledby="reviewTitle">
  <div class="dialog-title"><h2 id="reviewTitle">Sort missed words</h2><button class="round" data-close aria-label="Close sorting"><svg><use href="#close"/></svg></button></div>
+ <fieldset id="extensionOptions" aria-describedby="extensionHelp">
+  <legend>Extensions</legend>
+  <div>
+   <label><input type="radio" name="extensionOrder" value="first">First</label>
+   <label><input type="radio" name="extensionOrder" value="off">Off</label>
+   <label><input type="radio" name="extensionOrder" value="last">Last</label>
+  </div>
+  <small id="extensionHelp">An extension adds one letter to either end of a word you found.</small>
+ </fieldset>
  <div id="missedSort" class="sort-options"></div>
  <div id="foundSort" class="sort-options"></div>
  <p id="reviewHelp"></p>
