@@ -1,0 +1,48 @@
+.game:not([data-mode=playing]) h1,.game[data-mode=playing] nav{display:none}
+.game nav.switch button{min-width:clamp(74px,22vw,98px);height:38px}
+#game.learning{height:auto;min-height:100dvh;justify-content:flex-start;gap:14px;padding-top:calc(14px + var(--safe-t));display:flex}
+#game.learning>:not(header):not(#learn){display:none!important}
+#game.learning header,#learn{width:min(92vw,448px)}
+#game.learning header{max-width:none}
+.learn-title,.result-tools,.special,.lengths,#lookup,.query-box,#recall{display:flex;align-items:center;gap:9px}
+.learn-title,.lengths,.result-tools{justify-content:space-between}
+.learn-title{margin:4px 0 12px}
+.learn-title h2{font-size:26px;letter-spacing:-.5px;text-shadow:var(--shadow)}
+#sourceButton{background:#123d2c99;border-radius:19px;min-height:40px;font-size:14px;border:1px solid #d4f7b54d;padding:0 14px}
+.query,#matches{padding:13px;background:linear-gradient(150deg,#214d34f7,#153e30fa);box-shadow:inset 0 0 0 1px #d1eaba57,0 4px 9px #0a291f40;border-radius:21px}
+#lookup,#guess{background:#fff7dd;color:#202e1d;border-radius:12px;box-shadow:inset 0 2px 3px #7a4a188c}
+#lookup{padding-left:13px;gap:0}
+#lookup svg{width:22px;height:22px;stroke:#40592e;fill:none;stroke-width:2.3;stroke-linecap:round;flex-shrink:0}
+.query-box{min-width:0;flex:1}
+#pattern,#guess{min-width:0;width:100%;font:700 21px/1.3 system-ui,sans-serif;letter-spacing:.06em;border:none;color:#26311d;min-height:48px;text-transform:uppercase;user-select:text;-webkit-user-select:text}
+#pattern{background:none;outline:none}
+#lookup:focus-within,#guess:focus{outline:3px solid #eabc61}
+#erase{display:grid;place-items:center;width:45px;height:46px}
+.special button{font-weight:560;font-size:14px;flex:1;display:flex;justify-content:center;align-items:center;gap:8px;min-height:45px}
+.special button b{color:#ffdf93;font-size:18px}
+.lengths{font-size:15px;color:#e1efd8}
+.lengths label{margin-right:auto;font-weight:750}
+.lengths select{background:#0d3126;width:24%;border:1px solid #8bc17f88;min-height:43px;padding:7px 10px;font-variant-numeric:tabular-nums;text-align:center}
+.result-tools{margin:14px 0;gap:7px}
+.result-tools button{font-size:14px;min-height:42px;padding:0 13px}
+.result-tools b{flex:1;text-shadow:var(--shadow);font-size:16px}
+#startQuiz[disabled]{opacity:.45}
+#matches{padding:7px 12px 12px}
+#matches h3{font-size:13px;letter-spacing:.015em;display:flex;justify-content:space-between;margin:0;color:#d6e7bb;line-height:39px}
+#matches h3 span{font-weight:500}
+#matches p{font-size:15px;line-height:1.45;margin:10px 3px;overflow-wrap:anywhere}
+.terms{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.terms.long{grid-template-columns:repeat(2,minmax(0,1fr))}
+.terms.longer{grid-template-columns:1fr}
+.terms button{background:#103727ad;border:1px solid #b8dc9240;min-height:44px;border-radius:10px;font:700 15px/1.24 system-ui,sans-serif;letter-spacing:.02em;position:relative;overflow-wrap:anywhere;padding:0 2px}
+.terms button mark{background:none;color:#ffe191}
+.terms button[aria-pressed=true] mark{color:#725112}
+.terms button[aria-pressed=true]:after{content:'★';position:absolute;font-size:10px;right:4px;top:2px}
+#more{margin:12px 0}
+#importText{border:1px solid #e6f7cc70}
+#guess{padding:5px 11px;font-size:17px}
+#guess::placeholder,#pattern::placeholder{color:#76806b;font-weight:500;letter-spacing:0;text-transform:none}
+#prompt{font-size:24px;letter-spacing:.07em;overflow-wrap:anywhere;color:#ffe4a6;margin:0 0 14px;text-align:center;font-weight:750}
+#guesses{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}
+#guesses span{font-size:14px;letter-spacing:.035em;background:#c4ed882b;color:#ecffb7;border-radius:10px;padding:6px 9px;overflow-wrap:anywhere;max-width:100%}
+@media(max-width:368px){.terms{grid-template-columns:repeat(2,minmax(0,1fr))}.terms.long{grid-template-columns:1fr}.terms button{font-size:14px}.result-tools button{padding:0 10px;font-size:13px}.result-tools b{font-size:14px}.special button{font-size:13px}.lengths select{width:27%}}
