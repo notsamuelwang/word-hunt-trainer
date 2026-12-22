@@ -1526,7 +1526,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
       const copy={grid,duration,source,score,seconds,possible,found:[...r.found],shareId:id,match};
       pendingShare={round:prior||copy,account:user?.uid,session:guestSession};
       shareLink(['4',id,encode(grid),duration,name,score].join('.'),false);
-      linkText='I already played this '+titleFor(n)+' board and scored '+format(score)+' points. '+
+      linkText='I played this '+titleFor(n)+' board and scored '+format(score)+' points. '+
         (duration?'Can you beat me in 80 seconds?':'It’s untimed. Can you beat my score?');
       $('playedMessage').textContent=linkText;
       $('playedBy').textContent='Playing as '+name;
@@ -2240,12 +2240,12 @@ function makeSortMenu(id,restore,defaultColumn,changed){
             });
             if(!updated)return retry();
           }
-          $('learnStyle').href='./learn.css?v=17-current';
+          $('learnStyle').href='./learn.css?v=18-current';
         }
       }
     }
     const script=document.createElement('script');
-    script.src='./learn.js?v=17';
+    script.src='./learn.js?v=18';
     script.onload=()=>{if(window.ratesReady)tab.disabled=false;else retry()};
     script.onerror=retry;
     document.head.append(script);
