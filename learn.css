@@ -537,10 +537,10 @@ html:has(#longer[open]){overflow:hidden}
 #trendCaption{font:600 12px/1.35 system-ui;color:#bad8b0;margin-top:4px}
 #trendCaption[data-change=up]{color:#d3fa86}
 #trendCaption[data-change=down]{color:#ffc5a7}
-#plotArea{position:relative;margin:9px 0 6px}
+#plotArea{position:relative;margin:9px 0 6px;cursor:ew-resize;touch-action:pan-y}
 #scoreGraph{display:block;width:100%;overflow:visible}
 #scoreGraph text{fill:#bedcbc;font:650 10px system-ui}
-#graphCursor{position:absolute;inset:0 auto auto 15.625%;width:81.875%;height:88%;opacity:0;cursor:ew-resize;margin:0;touch-action:pan-y}
+#graphCursor{position:absolute;inset:0 auto auto 15.625%;width:81.875%;height:88%;opacity:0;pointer-events:none;margin:0}
 #plotArea:focus-within{outline:2px solid #ffe091;border-radius:8px}
 #inspectRound{display:flex;align-items:center;width:100%;font:650 13px system-ui;text-align:left;min-height:42px;border-radius:11px;background:#245039;padding:6px 10px;gap:7px}
 #sampleDate{flex:1;color:#fff8e3}

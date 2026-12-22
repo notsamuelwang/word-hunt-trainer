@@ -2215,7 +2215,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
   const statsUI=(()=>{
     const panel=$('statsDialog'),scope=$('statsScroll'),api=TrainerStats;
     const views=[...panel.querySelectorAll('[data-view]')];
-    const cursor=$('graphCursor'),graph=$('scoreGraph');
+    const cursor=$('graphCursor'),graph=$('scoreGraph'),area=$('plotArea');
     const shortDate=new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric'});
     const decimals=new Intl.NumberFormat('en-US',{maximumFractionDigits:1});
     const put=(id,value)=>$(id).textContent=value;
@@ -2350,9 +2350,9 @@ function makeSortMenu(id,restore,defaultColumn,changed){
       cursor.oninput=()=>inspect(Number(cursor.value));
       // The daily plot leaves space for days without a game. Snap touches
       // to the nearest played date while preserving arrow-key navigation.
-      cursor.onpointerdown=e=>{
-        if(!byDay||count<2)return;
-        e.preventDefault();cursor.setPointerCapture(e.pointerId);
+      area.onpointerdown=e=>{
+        if(!e.isPrimary||count<2)return;
+        e.preventDefault();area.setPointerCapture(e.pointerId);
         move(e);
       };
       function move(e){
@@ -2365,7 +2365,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
         const i=lo>0&&target-X(lo-1)<X(lo)-target?lo-1:lo;
         cursor.value=i;inspect(i);
       }
-      cursor.onpointermove=e=>{if(byDay&&cursor.hasPointerCapture(e.pointerId))move(e)};
+      area.onpointermove=e=>{if(area.hasPointerCapture(e.pointerId))move(e)};
       inspect(count-1);
     }
     function wordBars(){
@@ -2474,7 +2474,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     panel.addEventListener('close',()=>{
       clearTimeout(updateTimer);edit(false);
       data=filters=report=selected=null;
-      cursor.oninput=cursor.onpointerdown=cursor.onpointermove=null;
+      cursor.oninput=area.onpointerdown=area.onpointermove=null;
     });
     return {refresh,identity,scheduleResults};
   })();
@@ -2509,12 +2509,12 @@ function makeSortMenu(id,restore,defaultColumn,changed){
             });
             if(!updated)return retry();
           }
-          $('learnStyle').href='./learn.css?v=19-current';
+          $('learnStyle').href='./learn.css?v=20-current';
         }
       }
     }
     const script=document.createElement('script');
-    script.src='./learn.js?v=19';
+    script.src='./learn.js?v=20';
     script.onload=()=>{if(window.ratesReady)tab.disabled=false;else retry()};
     script.onerror=retry;
     document.head.append(script);
