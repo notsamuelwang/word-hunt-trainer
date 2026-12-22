@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync, mkdirSync, copyFileSync, readdirSync, lsta
 const key = process.env.FIREBASE_WEB_API_KEY;
 if (!/^AIza[A-Za-z0-9_-]{35}$/.test(key || '')) throw Error('Set FIREBASE_WEB_API_KEY for this build');
 
-const files = ['app.js','boards.js','app.webmanifest','grove.svg','icon-180.png','icon-192.png','icon-512.png',
+const files = ['app.js','stats.js','boards.js','app.webmanifest','grove.svg','icon-180.png','icon-192.png','icon-512.png',
   'learn.css','learn.js','maple.png','search.js','style.css','words.txt','frequencies.json','WORDS-LICENSE.txt','firebase.js'];
 const expected = new Set([...files, 'index.html', 'sw.js', 'client-config.js']);
 mkdirSync('dist', {recursive:true});

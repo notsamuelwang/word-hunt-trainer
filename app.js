@@ -180,7 +180,6 @@ function makeSortMenu(id,restore,defaultColumn,changed){
   const format = number => number.toLocaleString('en-US');
   const points = word => word.length >= 6 ? word.length * 400 - 1000 : [0,0,0,100,400,800][word.length];
   const adjacent = (a,b,n=size) => Math.max(Math.abs(a%n-b%n),Math.abs(Math.floor(a/n)-Math.floor(b/n)))===1;
-  const recordKey = (source=pack) => ['record',size,duration,source].join('-');
 
   // The complete grid identifies a board. Keep attempts separate, including ties
   // and zero scores. Derive missed words from Starter, never from stored answers.
@@ -236,6 +235,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     }
     $('saveName').disabled=field.value.trim()===username;
     $('duelUsername').textContent=username;
+    if($('statsDialog').open)statsUI.identity();
     $('profileSignIn').hidden=$('duelSignIn').hidden=!!user||!cloud||guestOnly;
     $('profileAccount').hidden=!user;
     $('profileStatus').textContent=user?
@@ -324,6 +324,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
       user&&!navigator.onLine?'Offline · Will sync when online':state||
       (user?'Syncing…':'Sign in to sync these rounds across devices.');
     $('retrySync').hidden=!user||state!=='Sync paused';
+    if($('statsDialog').open)statsUI.identity();
   }
   function rebuildHistory(){
     const visible=new Map(remoteRounds);
@@ -344,6 +345,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     }
     if(mode==='review'&&attemptsFor(layout.grid).length)updateBoardScores(reviewingArchive);
     if($('prefs').open)record();
+    if($('statsDialog').open)statsUI.refresh();
     challenges.queueChecks();
   }
   function parseRound(key,data){
@@ -412,10 +414,10 @@ function makeSortMenu(id,restore,defaultColumn,changed){
         store('guest-session',guestSession);
       }
     }
-    if(user)store('has-account',true);
     loadProfile(previous);
     if(previous!==user?.uid){
       challenges.stopAll();
+      if($('statsDialog').open)$('renameProfile').hidden=true;
       remoteRounds.clear();
       if(!$('boardHistory').hidden&&$('historyDialog').open)showHistory();
       if(previous&&mode==='review')load();
@@ -482,7 +484,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     for(const r of persisted.concat(fallback).filter(Boolean))deviceRounds.push(r);
     rebuildHistory();setHistoryMode(historyMulti);accountUI();
     cloud?.observe(next=>connectAccount(next));
-    $('historyTab').disabled=false;
+    $('profileTab').disabled=$('historyTab').disabled=false;
   }
   function saveRound(round){
     if(user)round.owner=user.uid;
@@ -1363,8 +1365,6 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     };
     challenges.finish(round);
     saveRound(round);
-    const key=recordKey(layout.source);
-    if(total>read(key,0))store(key,total);
     showReview(round);
     // A timer that expired away from the page should not take over other audio.
     if(audio)endChime();
@@ -1393,9 +1393,9 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     size=Number(b.dataset.size);store('size',size);load();
   };
   function record(){
-    $('record').textContent=size+'×'+size+(duration?' timed':' untimed')+' best';
-    const best=Math.max(read('has-account',false)?0:read(recordKey(),0),
-      bestScore([...rounds.values()].flat().filter(r=>r.grid.length===size*size&&r.duration===duration&&r.source===pack)));
+    $('record').textContent=size+'×'+size+(duration?' timed':' untimed')+' best · first plays';
+    const stats=TrainerStats.history([...rounds.values()].flat());
+    const best=bestScore(TrainerStats.select(stats,{size,duration,mode:'all'}).rounds);
     $('best').textContent=format(best)+' pts';
   }
   function settings(){
@@ -1848,6 +1848,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
         if(el.dataset.matchStatus===id)el.textContent=summary(r);
       }
       if(currentReview?.id===id&&mode==='review')currentReview.update(r);
+      if($('statsDialog').open)statsUI.scheduleResults();
     }
     function remember(round,bits,score,name){
       const id=round.shareId;
@@ -2209,6 +2210,274 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     }
     return {receive,finish,reviewRound,afterRound,sharePlayed,sum,summary,standings,queueChecks,stopAll,peerFor,scoreFor,opponent};
   })();
+  // The profile shares the replay history. No public stats collection or
+  // second copy of each attempt is needed.
+  const statsUI=(()=>{
+    const panel=$('statsDialog'),scope=$('statsScroll'),api=TrainerStats;
+    const views=[...panel.querySelectorAll('[data-view]')];
+    const cursor=$('graphCursor'),graph=$('scoreGraph');
+    const shortDate=new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric'});
+    const decimals=new Intl.NumberFormat('en-US',{maximumFractionDigits:1});
+    const put=(id,value)=>$(id).textContent=value;
+    const labels={score:'score',words:'words',coverage:'coverage'};
+    const pretty=(n,key)=>n==null?'—':(key==='score'?format(Math.round(n)):decimals.format(n))+(key==='coverage'?'%':'');
+    function minutes(value){
+      const m=Math.floor(value/60);
+      return m>=60?Math.floor(m/60)+'h '+m%60+'m':m?m+'m '+value%60+'s':value+'s';
+    }
+    let data,selected,report,filters,updateTimer,view='game',countLimit=0,windowSize=10;
+    function identity(){
+      if(!panel.open)return;
+      put('playerHandle',username);
+      put('profileTile',username[0].toUpperCase());
+      put('profileStorage',user?(profilePending?'Name sync pending':syncState||'Google account'):
+        (historyVolatile?'Session only':guestOnly?'Saved on this iPhone':'Saved on this device'));
+      $('statsAccount').hidden=!cloud||guestOnly;
+      put('statsAccount',user?'Account':'Sign in');
+    }
+    $('statsAccount').onclick=async()=>{
+      if(user){panel.close();$('historyTab').click();return}
+      $('statsAccount').disabled=true;
+      try{
+        await $('accountAction').onclick();
+        if(!user&&syncState)put('profileStorage',syncState);
+      }finally{$('statsAccount').disabled=false}
+    };
+    function edit(open){
+      $('renameProfile').hidden=!open;
+      $('editProfile').setAttribute('aria-expanded',String(open));
+      if(open){
+        $('profileInput').value=username;
+        put('renameNote','Use 3–20 letters, numbers or underscores.');
+        $('profileInput').focus();$('profileInput').select();
+      }
+    }
+    $('editProfile').onclick=()=>edit($('renameProfile').hidden);
+    $('renameProfile').onsubmit=e=>{
+      e.preventDefault();
+      const name=$('profileInput').value.trim();
+      if(!validName(name)){put('renameNote','Choose 3–20 letters, numbers or underscores.');return}
+      $('username').value=name;saveUsername();identity();edit(false);
+    };
+    function reviewScore(r){
+      if(!r||!attemptsFor(r.grid).includes(r))return;
+      panel.close();
+      setHistoryMode(!!r.match);
+      openRound(r,true);
+    }
+    $('viewMatches').onclick=()=>{
+      panel.close();setHistoryMode(true);
+      $('historySize').value=$('statsSize').value;
+      lastHistoryScroll=0;showHistory();
+    };
+    $('inspectRound').onclick=()=>reviewScore(selected);
+    $('bestRound').onclick=()=>reviewScore(report?.best);
+    function svg(tag,attrs,parent=graph,content){
+      const el=document.createElementNS('http://www.w3.org/2000/svg',tag);
+      for(const [k,v] of Object.entries(attrs))el.setAttribute(k,v);
+      if(content!=null)el.textContent=content;
+      parent.append(el);
+      return el;
+    }
+    function plot(rounds){
+      const key=$('statsMetric').value;
+      const byDay=view==='day',smooth=view==='rolling';
+      const n=smooth?windowSize:byDay?0:countLimit;
+      const all=api.series(filters.rounds,key);
+      const recent=n?api.rolling(all.samples,n):null;
+      const displayed=api.series(rounds,key);
+      const samples=byDay?api.daily(displayed.samples):smooth?recent.points:displayed.samples;
+      const count=samples.length,delta=n?recent.delta:displayed.delta;
+      $('plotArea').hidden=$('inspectRound').hidden=!count;
+      put('metricLabel',smooth?n+'-board avg.':'Average '+labels[key]);
+      put('metricValue',pretty(smooth?recent.current:displayed.average,key));
+      const caption=$('trendCaption'),span=n||5;
+      const need=(smooth&&!count?n:2*span)-all.samples.length;
+      caption.dataset.change=delta==null||!delta?'':delta>0?'up':'down';
+      caption.textContent=delta==null?
+        (!all.samples.length?'No possible words on these boards':
+          (smooth&&!count?'First average':'Comparison')+' after '+need+' more '+(need===1?'board':'boards')):
+        (delta>0?'↑ +':delta<0?'↓ −':'')+pretty(Math.abs(delta),key==='coverage'?'words':key)+
+        (key==='coverage'?' pp':'')+' · Last '+span+' vs. previous '+span;
+      graph.replaceChildren();
+      selected=null;
+      if(!count)return;
+      graph.setAttribute('aria-label',labels[key]+(byDay?' by day':smooth?' rolling average':' by board')+', oldest first');
+      const defs=svg('defs',{}),fill=svg('linearGradient',{id:'scoreFill',x1:0,y1:0,x2:0,y2:1},defs);
+      svg('stop',{offset:'0%','stop-color':'#d4ff80','stop-opacity':'.4'},fill);
+      svg('stop',{offset:'100%','stop-color':'#b8f76d','stop-opacity':'.025'},fill);
+      const largest=samples.reduce((v,p)=>Math.max(v,p.value),0);
+      const exp=Math.pow(10,Math.floor(Math.log10(largest||1)));
+      const base=key==='score'?100:key==='words'?1:.1;
+      const step=Math.max(base,exp/4),max=Math.max(base*2,Math.ceil(largest/step)*step);
+      const left=50,right=312,bottom=99,top=10;
+      const startDay=samples[0].date,endDay=samples.at(-1).date;
+      const X=i=>count===1?(left+right)/2:left+(right-left)*(byDay?
+        (samples[i].date-startDay)/(endDay-startDay):i/(count-1));
+      const Y=v=>bottom-(bottom-top)*v/max;
+      for(const val of [max,max/2,0]){
+        const y=Y(val);
+        svg('line',{x1:left,x2:right,y1:y,y2:y,stroke:'#ceefb638','stroke-dasharray':val?'3 3':'none'});
+        svg('text',{x:left-6,y:y+3,'text-anchor':'end'},graph,pretty(val,key));
+      }
+      const axis=i=>byDay?shortDate.format(samples[i].round.at):
+        'Board '+format(samples[i].number??(all.samples.length-count+i+1));
+      if(count===1)svg('text',{x:X(0),y:117,'text-anchor':'middle'},graph,axis(0));
+      else{
+        svg('text',{x:left,y:117},graph,axis(0));
+        svg('text',{x:right,y:117,'text-anchor':'end'},graph,axis(count-1));
+      }
+      const line=samples.map((s,i)=>(i?'L':'M')+X(i).toFixed(2)+' '+Y(s.value).toFixed(2)).join('');
+      if(count>1){
+        svg('path',{d:line+'L'+right+' '+bottom+'H'+left+'Z',fill:'url(#scoreFill)'});
+        svg('path',{d:line,stroke:'#cef68b','stroke-width':2.2,'stroke-linejoin':'round',fill:'none'});
+      }
+      if(count<=28)samples.forEach((s,i)=>svg('circle',{cx:X(i),cy:Y(s.value),r:2.6,fill:'#dcff9c',stroke:'#174534'}));
+      const guide=svg('line',{y2:bottom,stroke:'#ffd981','stroke-dasharray':'3 3'});
+      const dot=svg('circle',{r:5,fill:'#ffdc8b',stroke:'#143428','stroke-width':2});
+      function inspect(i){
+        const {round,value}=samples[i];
+        selected=round;
+        const x=X(i),y=Y(value),text=pretty(value,key)+(key==='score'?' pts':key==='words'?' words':'');
+        guide.setAttribute('x1',x);guide.setAttribute('x2',x);guide.setAttribute('y1',y);
+        dot.setAttribute('cx',x);dot.setAttribute('cy',y);
+        const when=smooth?'Boards '+(samples[i].number-n+1)+'–'+samples[i].number:byDay?shortDate.format(round.at)+' · '+playCount(samples[i].count):formatDate.format(round.at);
+        put('sampleDate',when);put('sampleValue',text);
+        cursor.setAttribute('aria-valuetext',when+' · '+text);
+        $('inspectRound').setAttribute('aria-label',(byDay?'Review best game on ':'Review ')+when+' · '+text);
+      }
+      cursor.max=count-1;cursor.disabled=count===1;cursor.value=count-1;
+      cursor.oninput=()=>inspect(Number(cursor.value));
+      // The daily plot leaves space for days without a game. Snap touches
+      // to the nearest played date while preserving arrow-key navigation.
+      cursor.onpointerdown=e=>{
+        if(!byDay||count<2)return;
+        e.preventDefault();cursor.setPointerCapture(e.pointerId);
+        move(e);
+      };
+      function move(e){
+        const box=graph.getBoundingClientRect(),target=(e.clientX-box.left)*320/box.width;
+        let lo=0,hi=count-1;
+        while(lo<hi){
+          const mid=(lo+hi)>>1;
+          if(X(mid)<target)lo=mid+1;else hi=mid;
+        }
+        const i=lo>0&&target-X(lo-1)<X(lo)-target?lo-1:lo;
+        cursor.value=i;inspect(i);
+      }
+      cursor.onpointermove=e=>{if(byDay&&cursor.hasPointerCapture(e.pointerId))move(e)};
+      inspect(count-1);
+    }
+    function wordBars(){
+      const key=$('lengthMetric').value,box=$('lengthBars');
+      const max=Math.max(1,...report.lengths.map(v=>v[key]));
+      box.replaceChildren();
+      report.lengths.forEach((bin,i)=>{
+        const row=element('div',undefined,'length-row'),track=element('div'),bar=element('i');
+        bar.style.width=(bin[key]*100/max)+'%';track.append(bar);
+        row.append(element('span',(i===4?'7+':i+3)+' letters'),track,element('strong',format(bin[key])));
+        box.append(row);
+      });
+      put('statLongest',report.longest||'—');
+    }
+    function results(){
+      if(!panel.open||!filters)return;
+      const limit=view==='day'?0:view==='rolling'?windowSize:countLimit;
+      const matches=limit?filters.matches.slice(-limit):filters.matches;
+      $('statsVersus').hidden=!matches.length||$('statsMode').value==='solo';
+      if($('statsVersus').hidden)return;
+      const {wins,losses,ties,waiting}=api.record(matches,r=>{
+        if(!r.match.player)return [challenges.scoreFor(r)];
+        const scores=challenges.standings(r);
+        return scores?scores.rows.filter(p=>p.id!==scores.me).map(p=>p.score):[];
+      });
+      const box=$('versusRecord');box.replaceChildren();
+      for(const [label,value] of [['Wins',wins],['Ties',ties],['Losses',losses]]){
+        const cell=element('div');cell.append(element('strong',format(value)),element('span',label));box.append(cell);
+      }
+      put('matchFootnote','First attempts only. '+(waiting?format(waiting)+' awaiting results.':'Each match counts once.'));
+    }
+    function scheduleResults(){
+      if(panel.open){
+        clearTimeout(updateTimer);updateTimer=setTimeout(results,120);
+      }
+    }
+    function draw(){
+      const time=view==='day',limit=view==='rolling'?windowSize:time?0:countLimit;
+      filters=api.select(data,{size:Number($('statsSize').value),duration:Number($('statsClock').value),
+        mode:$('statsMode').value,days:time?Number($('statsDays').value):0});
+      for(const b of views)b.setAttribute('aria-pressed',String(b.dataset.view===view));
+      $('statsDays').hidden=!time;
+      $('boardWindow').hidden=time;
+      $('boardWindow').options[0].disabled=view==='rolling';
+      $('boardWindow').value=limit;
+      const rounds=limit?filters.rounds.slice(-limit):filters.rounds;
+      const total=data.attempts.length;
+      put('statSample',format(rounds.length)+(rounds.length===1?' first play':' first plays'));
+      $('statsEmpty').hidden=!!rounds.length;
+      $('scoreReport').hidden=!rounds.length;
+      if(!rounds.length){
+        put('emptyTitle',total?'No games in this view':'Your first score goes here');
+        put('emptyDetail',total?'Try a different size, timer or date range.':'Finish a round to start tracking your progress.');
+        put('resetStats',total?'Show latest games':'Go to Play');
+      }else{
+        report=api.measure(rounds,points);
+        plot(rounds);wordBars();
+        put('statBest',format(report.best.score));
+        put('statAvgWords',decimals.format(report.wordsPerRound));
+        put('statMost',format(report.bestWords));
+        put('statUnique',format(report.unique));
+        put('statMinutes',minutes(report.seconds));
+        put('statCoverage',pretty(api.series(rounds,'coverage').average,'coverage'));
+      }
+      results();
+    }
+    function preset(latest){
+      $('statsSize').value=latest?.grid?Math.sqrt(latest.grid.length):size;
+      $('statsClock').value=latest?.duration??duration;
+      $('statsMode').value='all';$('statsDays').value=0;view='game';countLimit=0;windowSize=10;
+    }
+    function refresh(reset=false){
+      if(!panel.open)return;
+      data=api.history([...rounds.values()].flat());
+      identity();
+      put('totalPlays',format(data.attempts.length));
+      put('dayStreak',format(data.streak));
+      put('bestStreak',format(data.longest));
+      if(reset){
+        edit(false);
+        const current=data.attempts.some(r=>r.duration===duration&&r.grid.length===size*size);
+        preset(current?null:data.attempts.at(-1));
+        $('statsMetric').value='score';$('lengthMetric').value='count';
+        $('statsHelp').open=false;
+        scope.scrollTop=0;
+      }
+      draw();
+    }
+    $('resetStats').onclick=()=>{
+      if(!data.attempts.length){panel.close();$('playTab').click();if(mode==='review')load();return}
+      preset(data.attempts.at(-1));draw();
+    };
+    $('profileTab').onclick=()=>{
+      if(mode==='playing')return;
+      panel.showModal();refresh(true);challenges.queueChecks();
+    };
+    views.forEach(b=>b.onclick=()=>{view=b.dataset.view;draw()});
+    $('boardWindow').onchange=()=>{
+      const n=Number($('boardWindow').value);
+      if(view==='rolling')windowSize=n;else countLimit=n;
+      draw();
+    };
+    for(const id of ['statsSize','statsClock','statsMode','statsDays'])$(id).onchange=draw;
+    $('statsMetric').onchange=draw;
+    $('lengthMetric').onchange=wordBars;
+    panel.addEventListener('close',()=>{
+      clearTimeout(updateTimer);edit(false);
+      data=filters=report=selected=null;
+      cursor.oninput=cursor.onpointerdown=cursor.onpointermove=null;
+    });
+    return {refresh,identity,scheduleResults};
+  })();
   const historyReady=readHistory();
   soundSwitch();syncSize();load().then(challenges.receive);
   // Keep the Learn controls and script on the same version. Older workers ignore
@@ -2240,12 +2509,12 @@ function makeSortMenu(id,restore,defaultColumn,changed){
             });
             if(!updated)return retry();
           }
-          $('learnStyle').href='./learn.css?v=18-current';
+          $('learnStyle').href='./learn.css?v=19-current';
         }
       }
     }
     const script=document.createElement('script');
-    script.src='./learn.js?v=18';
+    script.src='./learn.js?v=19';
     script.onload=()=>{if(window.ratesReady)tab.disabled=false;else retry()};
     script.onerror=retry;
     document.head.append(script);

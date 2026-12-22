@@ -11,10 +11,11 @@
 <link rel="apple-touch-icon" href="./icon-180.png">
 <link rel="icon" href="./icon-192.png">
 <link rel="stylesheet" href="./style.css">
-<link rel="stylesheet" href="./learn.css?v=18" id="learnStyle">
+<link rel="stylesheet" href="./learn.css?v=19" id="learnStyle">
 <script src="./boards.js" defer></script>
 <script src="./search.js" defer></script>
 <script src="./firebase.js" defer></script>
+<script src="./stats.js" defer></script>
 <script src="./app.js" defer></script>
 </head>
 <body>
@@ -40,6 +41,7 @@
    <button id="playTab" aria-pressed="true">Play</button>
    <button id="learnTab" aria-pressed="false">Learn</button>
    <button id="historyTab" aria-haspopup="dialog" disabled>History</button>
+   <button id="profileTab" aria-haspopup="dialog" disabled>Profile</button>
   </nav>
   <button id="sound" class="round" aria-label="Sound" aria-pressed="true"><svg><use href="#volume"/></svg></button>
  </header>
@@ -191,6 +193,98 @@
   <button class="soft" id="duelReview" data-close>Review board</button>
   <button class="soft" id="shareCompared" hidden aria-label="Share board"><svg aria-hidden="true"><use href="#shareIcon"/></svg>Share</button>
   <button class="soft" id="duelRematch">Rematch</button>
+ </div>
+</dialog>
+<dialog id="statsDialog" aria-labelledby="statsTitle">
+ <div class="dialog-title">
+  <h2 id="statsTitle">Profile</h2>
+  <button class="round" data-close aria-label="Close profile"><svg><use href="#close"/></svg></button>
+ </div>
+ <div id="statsScroll">
+  <div class="stats-identity">
+   <div id="profileTile" aria-hidden="true"></div>
+   <div class="stats-user">
+    <button id="editProfile" aria-label="Edit username" aria-expanded="false"><strong id="playerHandle"></strong><svg viewBox="0 0 24 24"><path d="M15 5l4 4M4 20l5-1L21 7l-4-4L5 15z"/></svg></button>
+    <small id="profileStorage"></small>
+   </div>
+   <button class="soft" id="statsAccount">Sign in</button>
+  </div>
+  <form id="renameProfile" hidden>
+   <input type="text" id="profileInput" autocomplete="off" aria-label="New username" spellcheck="false" autocapitalize="none" maxlength="20" enterkeyhint="done">
+   <button class="gold" type="submit">Save</button>
+   <small role="status" id="renameNote">Use 3–20 letters, numbers or underscores.</small>
+  </form>
+  <div id="lifetimeStats" aria-label="All games, all time">
+   <div><strong id="totalPlays"></strong>Boards played</div>
+   <div><strong id="dayStreak"></strong>Day streak</div>
+   <div><strong id="bestStreak"></strong>Best streak</div>
+  </div>
+  <div class="stats-controls">
+   <select id="statsSize" aria-label="Board size"><option value="4">4×4</option><option value="5">5×5</option></select>
+   <select id="statsClock" aria-label="Timer"><option value="80">Timed</option><option value="0">Untimed</option></select>
+   <select id="statsMode" aria-label="Game mode"><option value="all">All games</option><option value="solo">Solo</option><option value="multi">Multiplayer</option></select>
+  </div>
+  <div class="stats-window" aria-label="Progress view" role="group">
+   <button data-view="game">By board</button><button data-view="rolling">Rolling avg.</button><button data-view="day">By day</button>
+  </div>
+  <div class="sample-controls">
+   <span id="statSample"></span>
+   <select id="boardWindow" aria-label="Number of boards">
+    <option value="0">All boards</option><option value="10">Last 10 boards</option><option value="25">Last 25 boards</option>
+    <option value="50">Last 50 boards</option><option value="100">Last 100 boards</option>
+   </select>
+   <select id="statsDays" aria-label="Time range" hidden>
+    <option value="0">All time</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option>
+   </select>
+  </div>
+  <div id="statsEmpty" hidden>
+   <strong id="emptyTitle"></strong>
+   <span id="emptyDetail"></span>
+   <button class="gold wide" id="resetStats">Show recent games</button>
+  </div>
+  <div id="scoreReport">
+   <section id="scorePlot">
+    <div class="chart-head">
+     <div><small id="metricLabel">Average score</small><strong id="metricValue"></strong></div>
+      <select id="statsMetric" aria-label="Graph metric"><option value="score">Score</option><option value="words">Words</option><option value="coverage">Coverage</option></select>
+    </div>
+    <div id="trendCaption"></div>
+    <div id="plotArea">
+     <svg id="scoreGraph" viewBox="0 0 320 124" role="img" aria-label="Scores by game"></svg>
+     <input type="range" min="0" max="0" id="graphCursor" aria-label="Inspect game">
+    </div>
+    <button id="inspectRound" aria-label="Review selected game">
+     <span id="sampleDate"></span><strong id="sampleValue"></strong><span aria-hidden="true">›</span>
+    </button>
+   </section>
+   <div id="keyStats">
+    <button class="stats-cell" id="bestRound"><span>Best score ›</span><strong id="statBest"></strong></button>
+    <div class="stats-cell"><span>Words / game</span><strong id="statAvgWords"></strong></div>
+    <div class="stats-cell"><span>Most words</span><strong id="statMost"></strong></div>
+    <div class="stats-cell"><span>Unique words</span><strong id="statUnique"></strong></div>
+    <div class="stats-cell"><span>Play time</span><strong id="statMinutes"></strong></div>
+    <div class="stats-cell"><span>Avg. coverage</span><strong id="statCoverage"></strong></div>
+   </div>
+   <section class="stat-block">
+    <div class="chart-head"><h3>Word lengths</h3>
+     <select id="lengthMetric" aria-label="Word length breakdown"><option value="count">Words</option><option value="score">Points</option></select>
+    </div>
+    <div id="lengthBars"></div>
+    <div id="longestLine"><span>Longest word</span><strong id="statLongest"></strong></div>
+   </section>
+  </div>
+  <section id="statsVersus" class="stat-block" hidden>
+   <div class="chart-head"><h3>Multiplayer</h3><button id="viewMatches">See matches ›</button></div>
+   <div id="versusRecord"></div>
+   <small id="matchFootnote"></small>
+  </section>
+  <details id="statsHelp"><summary>How stats work</summary>
+   <p>Boards played and streaks include all modes and sizes. A streak counts consecutive local days played through today or yesterday.</p>
+   <p>Drag across the graph and tap the date to review a round. Daily averages show only days you played. Tap a day to review its highest score. By day compares your last five boards with the five before them.</p>
+   <p>Rolling averages use consecutive boards, ignoring days off. A 10-board point ending at board 24 averages boards 15–24. The change compares it to boards 5–14. Tap to review the final board in a window.</p>
+   <p>Coverage is the percentage of possible words you found on each board. First attempts count only the first time you played each layout, even if you changed the timer.</p>
+   <p>Sharing a finished score never adds another play. The multiplayer record includes shared first attempts. It uses the chosen number of matches or dates. Each match counts once against the highest other score. Results can change as more players finish.</p>
+  </details>
  </div>
 </dialog>
 <dialog id="historyDialog" aria-labelledby="historyTitle">
