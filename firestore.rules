@@ -1,13 +1,21 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    function owner(uid) {
+      return request.auth != null && request.auth.uid == uid
+        && request.auth.token.firebase.sign_in_provider == 'google.com';
+    }
+    function validName(name) {
+      return name is string && name.matches('[A-Za-z0-9_]{3,20}');
+    }
+    match /players/{uid} {
+      allow get: if owner(uid);
+      allow create, update: if owner(uid)
+        && request.resource.data.keys().hasOnly(['name']) && validName(request.resource.data.name);
+    }
     match /players/{uid}/rounds/{round} {
-      function owner() {
-        return request.auth != null && request.auth.uid == uid
-          && request.auth.token.firebase.sign_in_provider == 'google.com';
-      }
-      allow read: if owner();
-      allow create, update: if owner() && round.matches('[a-zA-Z0-9_-]{8,100}')
+      allow read: if owner(uid);
+      allow create, update: if owner(uid) && round.matches('[a-zA-Z0-9_-]{8,100}')
         && request.resource.data.keys().hasOnly(['record'])
         && request.resource.data.record is string && request.resource.data.record.size() < 80000;
     }
@@ -19,7 +27,8 @@ service cloud.firestore {
       }
       allow get: if request.auth != null && (participant() || resource.data.uid == request.auth.uid);
       allow create: if request.auth != null && room.matches('[0-9a-f]{32}') && seat in ['a','b']
-        && request.resource.data.keys().hasOnly(['uid','words'])
+        && request.resource.data.keys().hasOnly(['uid','words','name'])
+        && (!('name' in request.resource.data) || validName(request.resource.data.name))
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.words is string
         && request.resource.data.words.size() < 3000

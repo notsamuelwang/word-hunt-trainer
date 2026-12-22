@@ -212,6 +212,105 @@ function makeSortMenu(id,restore,defaultColumn,changed){
   let reviewingArchive=false,user=null,stopSync,syncState='',syncRun=0,uploading=false,loaded=false;
   let guestSession=read('guest-session','legacy');
   let historyMulti=read('history-multi',false)===true;
+  // Display names belong to a device guest or a single Google account.
+  // Take a snapshot at Start so renaming never rewrites an old match.
+  const validName=name=>typeof name==='string'&&/^[A-Za-z0-9_]{3,20}$/.test(name);
+  const guestName=()=> 'Guest'+(100000+crypto.getRandomValues(new Uint32Array(1))[0]%900000);
+  const localNameKey=()=>user?'name-user-'+user.uid:'name-guest-'+guestSession;
+  function initialName(fallback){
+    const key=localNameKey(),value=read(key,null);
+    if(validName(value))return value;
+    const name=validName(fallback)?fallback:guestName();
+    store(key,name);
+    return name;
+  }
+  let username=initialName(),stopProfile,profilePending=false,writingName=false;
+  function drawProfile(reset=false){
+    const field=$('username');
+    if(reset||!$('prefs').open||field.value===field.defaultValue){
+      field.defaultValue=username;field.value=username;
+    }
+    $('saveName').disabled=field.value.trim()===username;
+    $('duelUsername').textContent=username;
+    $('profileSignIn').hidden=$('duelSignIn').hidden=!!user||!cloud;
+    $('profileAccount').hidden=!user;
+    $('profileStatus').textContent=user?
+      (profilePending?'Saved here · Waiting to sync':'Signed in with Google · Shared in new matches'):
+      'Friends see this name. Sign in to sync your history.';
+  }
+  async function sendName(){
+    if(!user||!cloud?.saveProfile||writingName)return;
+    const uid=user.uid,name=username,run=syncRun;
+    writingName=true;profilePending=true;drawProfile();
+    try{
+      await cloud.saveProfile(uid,name);
+      if(run!==syncRun)return;
+      if(name===username){profilePending=false;store('name-pending-'+uid,false)}
+    }catch{
+      if(run===syncRun)store('name-pending-'+uid,true);
+    }finally{
+      if(run===syncRun){
+        writingName=false;drawProfile();
+        if(username!==name)sendName();
+      }
+    }
+  }
+  function loadProfile(previous){
+    stopProfile?.();stopProfile=null;writingName=false;
+    username=initialName(user&&!previous?username:null);
+    profilePending=!!user&&read('name-pending-'+user.uid,false);
+    drawProfile(previous!==user?.uid);
+    if(!user||!cloud?.profile)return;
+    const run=syncRun;
+    stopProfile=cloud.profile(user.uid,remote=>{
+      if(run!==syncRun||writingName)return;
+      if(profilePending||!validName(remote)){sendName();return}
+      username=remote;store(localNameKey(),username);drawProfile();
+    },()=>{if(run===syncRun){profilePending=true;drawProfile()}});
+  }
+  function saveUsername(){
+    const value=$('username').value.trim();
+    if(!validName(value)){
+      $('profileStatus').textContent='Use 3–20 letters, numbers or underscores.';
+      return false;
+    }
+    if(value!==username){
+      username=value;store(localNameKey(),value);
+      if(user){store('name-pending-'+user.uid,true);sendName()}
+    }
+    drawProfile(true);
+    if(!profilePending)$('profileStatus').textContent='Saved · Friends will see '+username+' in new matches.';
+    return true;
+  }
+  $('username').oninput=()=>{
+    const value=$('username').value.trim();
+    $('saveName').disabled=value===username;
+    $('profileStatus').textContent=validName(value)?'Friends see this name in new matches.':'Use 3–20 letters, numbers or underscores.';
+  };
+  $('username').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();if(saveUsername())e.target.blur()}};
+  $('saveName').onclick=saveUsername;
+  $('prefs').addEventListener('close',()=>{
+    if(validName($('username').value.trim())&&$('username').value.trim()!==username)saveUsername();
+    drawProfile(true);
+  });
+  async function profileLogin(){
+    if(user||!cloud)return;
+    if($('prefs').open&&!saveUsername())return;
+    const button=$('prefs').open?$('profileSignIn'):$('duelSignIn');
+    button.disabled=true;
+    try{await cloud.login()}
+    catch(e){
+      if(e.code!=='auth/popup-closed-by-user'&&e.code!=='auth/cancelled-popup-request'){
+        if($('prefs').open)$('profileStatus').textContent='Sign-in failed. Allow pop-ups and try again.';
+        else if($('challengeDialog').open){
+          $('duelNote').hidden=false;$('duelNote').textContent='Sign-in failed. Allow pop-ups or play as a guest.';
+        }
+      }
+    }finally{button.disabled=false}
+  }
+  $('profileSignIn').onclick=$('duelSignIn').onclick=profileLogin;
+  $('profileAccount').onclick=()=>{$('prefs').close();$('historyTab').click()};
+  drawProfile(true);
   function accountUI(state=syncState){
     syncState=state;
     $('accountAction').hidden=!cloud;
@@ -227,7 +326,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     for(const r of deviceRounds){
       if(ownerOf(r)!==(user?.uid||null))continue;
       const key=roundKey(r),remote=visible.get(key);
-      if(remote?.peer!=null){r.peer=remote.peer;r.friendScore=remote.friendScore}
+      if(remote?.peer!=null){r.peer=remote.peer;r.friendScore=remote.friendScore;r.friendName=remote.friendName}
       visible.set(key,r);
     }
     rounds.clear();
@@ -240,6 +339,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     }
     if(mode==='review'&&attemptsFor(layout.grid).length)updateBoardScores(reviewingArchive);
     if($('prefs').open)record();
+    challenges.queueChecks();
   }
   function parseRound(key,data){
     try{
@@ -262,12 +362,15 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     for(const r of deviceRounds.concat([...remoteRounds.values()])){
       if(ownerOf(r)!==user.uid)continue;
       const key=roundKey(r),existing=remoteRounds.get(key);
-      const peer=r.peer??(r.match&&read('reply-'+r.shareId,null));
-      if(existing&&(peer==null||existing.peer!=null))continue;
+      const peer=r.match?challenges.peerFor(r):null;
+      const name=peer!=null?challenges.opponent(r):'';
+      const score=peer!=null?challenges.scoreFor(r):null;
+      if(existing&&(peer==null||(existing.peer!=null&&(!name||existing.friendName)&&
+        (!Number.isSafeInteger(score)||Number.isSafeInteger(existing.friendScore)))))continue;
       const {owner,session,...data}=r;
       if(peer!=null){
         data.peer=peer;
-        const score=r.friendScore??read('friend-score-'+r.shareId,null);
+        if(name)data.friendName=name;
         if(Number.isSafeInteger(score))data.friendScore=score;
       }
       const record=JSON.stringify(data);
@@ -280,7 +383,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
       if(run!==syncRun)return;
       for(const [key,data] of missing){
         const saved=parseRound(key,data);
-        if(saved&&remoteRounds.get(key)?.peer==null)remoteRounds.set(key,saved);
+        if(saved&&(saved.peer!=null||remoteRounds.get(key)?.peer==null))remoteRounds.set(key,saved);
       }
       uploading=false;flushRounds();
     }catch{
@@ -301,7 +404,9 @@ function makeSortMenu(id,restore,defaultColumn,changed){
       }
     }
     if(user)store('has-account',true);
+    loadProfile(previous);
     if(previous!==user?.uid){
+      challenges.stopAll();
       remoteRounds.clear();
       if(!$('boardHistory').hidden&&$('historyDialog').open)showHistory();
       if(previous&&mode==='review')load();
@@ -332,11 +437,10 @@ function makeSortMenu(id,restore,defaultColumn,changed){
   $('retrySync').onclick=()=>connectAccount(user);
   window.addEventListener('offline',()=>accountUI());
   window.addEventListener('online',()=>{if(user)connectAccount(user);else accountUI()});
-  function matchSummary(r){
-    const theirs=r.friendScore??read('friend-score-'+r.shareId,null);
-    if(!Number.isSafeInteger(theirs))return 'Open to check results';
-    const outcome=theirs===r.score?'Tie':theirs>r.score?'Loss':'Win';
-    return outcome+' · Friend '+format(theirs);
+  function matchLine(r){
+    const line=element('span',challenges.summary(r),'match-line');
+    line.dataset.matchStatus=r.shareId;
+    return line;
   }
   const inMode=r=>Boolean(r.match)===historyMulti;
   function setHistoryMode(multi){
@@ -375,7 +479,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     if(user)round.owner=user.uid;
     else round.session=guestSession;
     deviceRounds.push(round);indexRound(round);
-    setHistoryMode(!!round.match);
+    if(!round.match?.shared)setHistoryMode(!!round.match);
     flushRounds();
     function fallback(){
       const previous=savedList('round-backup');
@@ -414,6 +518,19 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     return preview;
   }
   let historyGroups=[],historyOffset=0,lastHistoryScroll=0,shownRound;
+  function withShare(button,r){
+    const row=element('div',undefined,'score-row');
+    const share=element('button','Share','score-share');
+    share.prepend($('sharePlayed').querySelector('svg').cloneNode(true));
+    share.setAttribute('aria-label','Share board · '+format(r.score)+' points · '+formatDate.format(r.at));
+    share.onclick=()=>challenges.sharePlayed(r);
+    row.append(button,share);
+    return row;
+  }
+  function matchCount(attempts){
+    if(!attempts.some(r=>r.match?.shared))return playCount(attempts.length);
+    return format(attempts.length)+(attempts.length===1?' match':' matches');
+  }
   function historyPage(){
     const stop=Math.min(historyGroups.length,historyOffset+25);
     const fragment=document.createDocumentFragment();
@@ -421,15 +538,20 @@ function makeSortMenu(id,restore,defaultColumn,changed){
       const list=historyGroups[historyOffset],r=list.at(-1),n=Math.sqrt(r.grid.length);
       const button=element('button',undefined,'history-entry');
       const meta=element('span',undefined,'history-meta');
-      meta.append(element('small',n+'×'+n+' · '+playCount(list.length)),
-        element('strong',format(r.score)+' pts'),element('span',r.match?.seat?matchSummary(r):'Best '+format(bestScore(list))+' · '+r.found.length+' found'),
+      meta.append(element('small',n+'×'+n+' · '+matchCount(list)),
+        element('strong',r.match?.seat?'You · '+format(r.score):format(r.score)+' pts'),
+        r.match?.seat?matchLine(r):element('span','Best '+format(bestScore(list))+' · '+r.found.length+' found'),
         element('time',formatDate.format(r.at)));
-      const arrow=element('span','›','chevron');arrow.setAttribute('aria-hidden','true');
-      button.append(miniBoard(r.grid),meta,arrow);
-      button.onclick=()=>{lastHistoryScroll=$('historyScroll').scrollTop;showAttempts(r.grid)};
-      fragment.append(button);
+      button.append(miniBoard(r.grid),meta);
+      button.onclick=()=>{
+        lastHistoryScroll=$('historyScroll').scrollTop;
+        if(r.match?.seat&&list.length===1)openRound(r,true);
+        else showAttempts(r.grid);
+      };
+      fragment.append(withShare(button,r));
     }
     $('historyList').append(fragment);
+    challenges.queueChecks();
     $('moreBoards').hidden=historyOffset>=historyGroups.length;
   }
   function showHistory(back=false){
@@ -442,7 +564,8 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     historyGroups=[...rounds.values()].map(list=>list.filter(inMode)).filter(list=>list.length&&(!n||list[0].grid.length===n*n))
       .sort((a,b)=>b.at(-1).at-a.at(-1).at);
     const count=historyGroups.length;
-    $('historyCount').textContent=format(count)+(count===1?' board':' boards')+' · '+playCount(historyGroups.reduce((sum,list)=>sum+list.length,0));
+    $('refreshMatches').hidden=!historyMulti||!count||!cloud;
+    $('historyCount').textContent=format(count)+(count===1?' board':' boards')+' · '+matchCount(historyGroups.flat());
     $('emptyHistory').hidden=count!==0;
     $('emptyHistory').textContent=n?'No '+n+'×'+n+' rounds yet.':historyMulti?'Send a board from Challenge. Finished matches and results will appear here.':'Finish a solo round to review your words and replay the board here.';
     $('historyList').replaceChildren();historyOffset=0;historyPage();
@@ -458,7 +581,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     $('historyBack').hidden=$('boardHistory').hidden=false;
     if(!$('historyDialog').open)$('historyDialog').showModal();
     const stats=element('div',undefined,'history-meta');
-    stats.append(element('small',n+'×'+n+' · '+playCount(attempts.length)),
+    stats.append(element('small',n+'×'+n+' · '+matchCount(attempts)),
       element('strong','Best '+format(bestScore(attempts))+' pts'),element('span','Last score '+format(latest.score)),
       element('span',format(latest.possible)+' possible words'));
     $('boardOverview').replaceChildren(miniBoard(grid),stats);
@@ -469,15 +592,15 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     for(let i=attempts.length-1;i>=0;i--){
       const r=attempts[i],button=element('button',undefined,'attempt');
       const info=element('span',undefined,'history-meta');
-      info.append(element('small','#'+(i+1)+' · '+formatDate.format(r.at)+(r.match?' · Challenge':'')),element('strong',format(r.score)+' pts'),
+      info.append(element('small','#'+(i+1)+' · '+formatDate.format(r.at)+(r.match?.shared?' · Sent':r.match?' · Challenge':'')),element('strong',format(r.score)+' pts'),
         element('span',format(r.found.length)+' found · '+modeLabel(r)+' · '+Math.floor(r.seconds/60)+':'+String(r.seconds%60).padStart(2,'0')));
-      if(r.match?.seat)info.append(element('small',matchSummary(r)));
+      if(r.match?.seat)info.append(matchLine(r));
       button.append(info,element('span',r.match?.seat?'Results ›':'Review ›','see-round'));
       button.onclick=()=>openRound(r,true);
-      entries.append(button);
+      entries.append(withShare(button,r));
     }
     $('attemptList').replaceChildren(entries);$('attemptList').scrollTop=0;
-    $('historyBack').focus({preventScroll:true});
+    $('historyBack').focus({preventScroll:true});challenges.queueChecks();
   }
   function openRound(round,reviewOnly){
     $('historyDialog').close();
@@ -504,7 +627,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     if(!button.hidden&&attempts.length){
       const play=attempts.findIndex(r=>roundKey(r)===roundKey(shownRound))+1;
       const prefix=historyVolatile?'Session only · ':archive?'History · ':'';
-      button.textContent=prefix+'Play '+play+' of '+attempts.length+' · Best '+format(bestScore(attempts))+' · Scores ›';
+      button.textContent=prefix+(shownRound.match?.seat?'Match ':'Play ')+play+' of '+attempts.length+' · Best '+format(bestScore(attempts))+' · Scores ›';
     }
   }
 
@@ -548,6 +671,46 @@ function makeSortMenu(id,restore,defaultColumn,changed){
   const supportsMedia=!!navigator.audioSession&&/iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints>0;
   $('mediaOption').hidden=!supportsMedia;
   $('playback').checked=read('playback',true);
+  // Sound and touch feedback have independent preferences. Some WebKit versions
+  // only produce tactile feedback for a native switch during a touch gesture.
+  const directVibration=typeof navigator.vibrate==='function';
+  const touchSwitch=!directVibration&&navigator.maxTouchPoints>0&&'switch' in document.createElement('input')
+    && /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent);
+  const vibration=$('vibration');
+  vibration.checked=read('vibration',true)!==false;
+  $('touchFeedback').hidden=!directVibration&&!touchSwitch&&!navigator.maxTouchPoints;
+  $('vibrationNote').hidden=directVibration;
+  $('vibrationNote').textContent=touchSwitch?'Some iOS versions limit vibration on websites.':'This browser does not support vibration.';
+  vibration.disabled=$('testVibration').disabled=!directVibration&&!touchSwitch;
+  if(vibration.disabled)vibration.checked=false;
+  let lastTouch=-100;
+  function buzz(kind){
+    if(document.hidden||!vibration.checked)return;
+    const now=performance.now();
+    if(kind==='tile'&&now-lastTouch<32)return;
+    lastTouch=now;
+    try{
+      if(directVibration){
+        const pattern={tile:8,good:24,bad:13,again:12,finish:[24,65,32],result:[35,65,35],test:[24,55,26]};
+        navigator.vibrate(pattern[kind]||12);
+      }else if(touchSwitch&&kind!=='result'&&navigator.userActivation?.isActive!==false){
+        const label=document.createElement('label'),control=document.createElement('input');
+        control.type='checkbox';control.setAttribute('switch','');control.tabIndex=-1;
+        label.setAttribute('aria-hidden','true');label.className='touch-pulse';label.append(control);
+        (document.querySelector('dialog[open]')||document.body).append(label);
+        try{label.click()}finally{label.remove()}
+      }
+    }catch{}
+  }
+  vibration.onchange=()=>{
+    store('vibration',vibration.checked);
+    if(vibration.checked)buzz('test');
+    else if(directVibration){try{navigator.vibrate(0)}catch{}}
+  };
+  $('testVibration').onclick=()=>{
+    if(!vibration.checked){vibration.checked=true;store('vibration',true)}
+    buzz('test');
+  };
   function soundSwitch(){
     const button=$('sound');
     button.setAttribute('aria-pressed',String(sound));
@@ -707,6 +870,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
   function tone(hz,seconds=.12){playNotes([[hz,seconds,.16]])}
   const tilePitches=[440,493.88,554.37,587.33,659.25,739.99,830.61,880,987.77,1108.73,1174.66,1318.51];
   function stepSound(length,back=false){
+    buzz('tile');
     const i=Math.min(tilePitches.length-1,Math.max(0,length-1));
     const pitch=tilePitches[i];
     playNotes(back?[[pitch,.067,.108,0,.82,'back']]:[[pitch,.092,.143-i*.0018,0,.92,'tile']]);
@@ -804,7 +968,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     pill.append(detail);
     pill.classList.toggle('compact',pill.textContent.length>14);
     pill.classList.add('pop');
-    feedback(effect,word.length);
+    buzz(effect);feedback(effect,word.length);
     notice=setTimeout(()=>{if(mode==='playing')message('Find a word')},830);
   }
   function counters() {
@@ -1193,6 +1357,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     showReview(round);
     // A timer that expired away from the page should not take over other audio.
     if(audio)endChime();
+    buzz('finish');
     challenges.afterRound();
   }
   function showReview(round,archive=false){
@@ -1224,6 +1389,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
   }
   function settings(){
     $('setup').hidden=mode==='playing';
+    $('profileSettings').hidden=mode==='playing';drawProfile(true);
     $('locked').hidden=mode!=='playing';
     $('length').value=duration;
     $('pack').replaceChildren(new Option('Fresh boards','simulated'),new Option('Fixed · '+starter.length,'starter'));
@@ -1268,7 +1434,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     if(document.hidden)leavePage();
     else returnToPage();
   });
-  // Version 2 invites friends before play. Existing version 1 links stay playable.
+  // Fresh challenges use v2. Shared past attempts use v3. Legacy v1 links still work.
   const challenges=(()=>{
     const dialog=$('challengeDialog');
     const sizes=[...document.querySelectorAll('[data-duel-size]')];
@@ -1293,9 +1459,10 @@ function makeSortMenu(id,restore,defaultColumn,changed){
       if(packWords(list,found)!==bits)throw Error();
       return found;
     }
-    function readGrid(data){
+    function readGrid(data,custom=false){
       const grid=decode(data);
       if(!/^(?:[A-Z]{16}|[A-Z]{25})$/.test(grid)||encode(grid)!==data)throw Error();
+      if(custom)return grid;
       const vowels=[...grid].filter(c=>'AEIOU'.includes(c)).length;
       if(vowels<4)throw Error();
       for(const c of new Set(grid)){
@@ -1305,10 +1472,14 @@ function makeSortMenu(id,restore,defaultColumn,changed){
       return grid;
     }
     function show(section,title){
-      viewToken++;
+      viewToken++;pendingShare=null;
+      $('inviteText').textContent='You have 80 seconds on the same board. Your friend’s words and score stay hidden until you finish.';
+      $('inviteClock').hidden=false;
       dialog.insertBefore($('duelLinks'),$('duelNote'));
       $('duelTitle').textContent=title;
-      for(const id of ['duelSetup','duelInvite','duelSend','duelCompare'])$(id).hidden=id!==section;
+      $('duelIdentity').hidden=section!=='duelSetup'&&section!=='duelInvite';
+      $('shareCompared').hidden=$('checkResults').hidden=$('editFriend').hidden=$('labelFriend').hidden=true;
+      for(const id of ['duelSetup','duelInvite','duelSend','duelPlayed','duelCompare'])$(id).hidden=id!==section;
       for(const id of ['duelLinks','duelFooter','duelNote','duelURL'])$(id).hidden=true;
       if(!dialog.open)dialog.showModal();
       dialog.scrollTop=0;
@@ -1327,9 +1498,51 @@ function makeSortMenu(id,restore,defaultColumn,changed){
       $('duelCopy').textContent=isResult&&$('duelShare').hidden?'Copy results link':'Copy link';
       $('linkHint').textContent=isResult?'Send this link back to share both scores and word lists.':'Anyone with this link can play and compare words.';
     }
-    let draft,stopExchange;
+    let draft,pendingShare;
+    // A completed-board invite has a target score and no answers. For
+    // comparisons we recalculate both scores from the shared word lists.
+    // Each new invitation has its own two seats.
+    const playedLink=(r,name)=>['3',r.shareId,encode(r.grid),r.duration,name,r.score].join('.');
+    function sharePlayed(r){
+      if(!r||mode==='playing')return;
+      const {grid,duration,source,score,seconds,possible}=r;
+      const n=Math.sqrt(grid.length),id=code(16),name=username;
+      show('duelPlayed','Share this board');
+      const match={id,seat:'a',guest:!user,name,shared:true};
+      const copy={grid,duration,source,score,seconds,possible,found:[...r.found],shareId:id,match};
+      pendingShare={round:copy,account:user?.uid,session:guestSession};
+      shareLink(playedLink(copy,name),false);
+      linkText='I already played this '+titleFor(n)+' board and scored '+format(score)+' points. '+
+        (duration?'Can you beat me in 80 seconds?':'It’s untimed. Can you beat my score?');
+      $('playedMessage').textContent=linkText;
+      $('playedBy').textContent='Playing as '+name;
+      $('duelShare').querySelector('span').textContent='Share board';
+      $('duelCopy').textContent='Copy message';
+      $('linkHint').textContent='Send to one friend. You can compare words in Multiplayer history after they finish.';
+    }
+    $('sharePlayed').onclick=()=>sharePlayed(shownRound);
+    function recordShare(){
+      const {round,account,session}=pendingShare;
+      if(round.at)return;
+      if(user?.uid!==account||session!==guestSession){
+        note('Account changed. Share again from your history to track results.');
+        return;
+      }
+      round.at=Date.now();
+      store('outgoing-'+round.shareId,true);
+      saveRound(round);
+      startCheck(round);
+      queueChecks();
+      if($('historyDialog').open&&historyMulti){
+        if($('boardHistory').hidden)showHistory();
+        else showAttempts(round.grid);
+      }
+      if(mode==='review'&&shownRound?.grid===round.grid)updateBoardScores(reviewingArchive);
+    }
     function markShared(v){
-      if(v!==viewToken||$('duelSetup').hidden)return;
+      if(v!==viewToken)return;
+      if(pendingShare){recordShare();return}
+      if($('duelSetup').hidden)return;
       draft.sent=true;
       store('outgoing-'+draft.id,true);
       store('sent-board',draft);
@@ -1338,15 +1551,15 @@ function makeSortMenu(id,restore,defaultColumn,changed){
       $('startDuel').textContent='Start '+titleFor(chosen)+' · 1:20';
     }
     $('duelCopy').onclick=async()=>{
-      const v=viewToken,url=link;
+      const v=viewToken,url=pendingShare?linkText+'\n'+link:link;
       try{
         await navigator.clipboard.writeText(url);
         if(v!==viewToken)return;
         markShared(v);
-        $('linkHint').textContent='Copied! Send the link in a message'+($('duelSetup').hidden?'.':', then tap Start.');
+        $('linkHint').textContent=pendingShare?'Copied! Send the message to one friend. Check Multiplayer history for their score.':'Copied! Send the link in a message'+($('duelSetup').hidden?'.':', then tap Start.');
       }catch{
         if(v!==viewToken)return;
-        const field=$('duelURL');field.hidden=false;field.focus();field.select();
+        const field=$('duelURL');field.value=url;field.hidden=false;field.focus();field.select();
         field.setSelectionRange(0,url.length);
         $('linkHint').textContent='Copy the selected link and send it to your friend.';
       }
@@ -1358,6 +1571,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
         await navigator.share({title:'Word Trainer',text:linkText,url:link});
         if(v!==viewToken)return;
         markShared(v);
+        if(pendingShare)$('linkHint').textContent='Check Multiplayer history for your friend’s score. Reopen Share to invite another friend.';
         if(!$('duelSetup').hidden)$('linkHint').textContent='Ready when you are. Each player gets their own timer.';
       }catch(e){if(v===viewToken&&e.name!=='AbortError')$('linkHint').textContent='Use Copy link to share in a message.'}
     };
@@ -1402,9 +1616,23 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     function compare(match,role,local){
       const {grid,list,first,second}=match,n=Math.sqrt(grid.length);
       const a=role===2?second:first,b=role===2?first:second;
-      const names=role?['You','Friend']:['Player 1','Player 2'];
+      const names=role?['You',local?friend(local):'Friend']:['Player 1','Player 2'];
       const x=sum(a),y=sum(b);
       show('duelCompare',x===y?'It’s a tie':role?(x>y?'You won!':'Friend won'):names[x>y?0:1]+' won');
+      if(local?.match?.seat&&!opponent(local)){
+        $('labelFriend').hidden=false;
+        $('labelFriend').textContent=friend(local)==='Friend'?'Name this friend':'Edit friend label';
+        $('labelFriend').onclick=()=>{
+          $('editFriend').hidden=false;$('labelFriend').hidden=true;
+          $('friendLabel').value=read('match-label-'+local.shareId,'');
+          $('friendLabel').focus();
+        };
+        $('saveFriend').onclick=()=>{
+          const name=$('friendLabel').value.trim();
+          if(name&&!validName(name)){note('Use 3–20 letters, numbers or underscores.');return}
+          store('match-label-'+local.shareId,name);compare(match,role,local);
+        };
+      }
       const cards=$('duelCards');
       cards.replaceChildren();
       [a,b].forEach((set,i)=>{
@@ -1447,33 +1675,204 @@ function makeSortMenu(id,restore,defaultColumn,changed){
       display(groups[1].length?1:groups[0].length?0:groups[2].length?2:3);
       if(role===2)shareLink(match.payload,true);
       $('duelFooter').hidden=false;
-      $('duelReview').textContent=local?'Review board':'Done';
+      $('duelReview').textContent=local?'Review':'Done';
+      $('shareCompared').hidden=!local;
+      $('shareCompared').onclick=()=>sharePlayed(local);
       $('duelRematch').textContent='Rematch';
       $('duelRematch').onclick=()=>setup(n);
     }
     // Scores travel as one bit per playable word. The fallback link also
     // works if either player loses their network connection during a game.
-    function remember(round,bits,score){
-      if(Number.isSafeInteger(score))store('friend-score-'+round.shareId,score);
-      replies.set(round.shareId,bits);
-      store('reply-'+round.shareId,bits);
-      flushRounds();
+    // Each pending match owns its subscription. A solo round cannot cancel
+    // another board's upload. Keep only recent and visible opponents live.
+    const checks=new Map(),scores=new Map(),names=new Map();
+    let currentReview,refreshTimer;
+    function peerFor(r){return r.peer??replies.get(r.shareId)??read('reply-'+r.shareId,null)}
+    function scoreFor(r){return r.friendScore??scores.get(r.shareId)??read('friend-score-'+r.shareId,null)}
+    function opponent(r){
+      const name=r.friendName||names.get(r.shareId)||read('friend-name-'+r.shareId,null);
+      return validName(name)?name:'';
     }
+    function friend(r){
+      const label=read('match-label-'+r.shareId,'');
+      return (validName(label)&&label)||opponent(r)||'Friend';
+    }
+    function status(r){
+      if(!navigator.onLine)return 'offline';
+      if(!cloud)return 'failed';
+      return checks.get(r.shareId)?.state||'checking';
+    }
+    function summary(r){
+      const theirs=scoreFor(r);
+      if(Number.isSafeInteger(theirs)){
+        const outcome=theirs===r.score?'Tie':theirs>r.score?'Loss':'Win';
+        return friend(r)+' · '+format(theirs)+' pts · '+outcome;
+      }
+      return {checking:'Checking results…',waiting:'Waiting for friend',offline:'Offline · Will retry',
+        failed:'Couldn’t check · Retry',denied:'Open on original device'}[status(r)];
+    }
+    function renderStatus(r){
+      const id=r.shareId;
+      for(const el of $('historyDialog').querySelectorAll('[data-match-status]')){
+        if(el.dataset.matchStatus===id)el.textContent=summary(r);
+      }
+      if(currentReview?.id===id&&mode==='review')currentReview.update(r);
+    }
+    function remember(round,bits,score,name){
+      const id=round.shareId;
+      if(Number.isSafeInteger(score)){
+        scores.set(id,score);store('friend-score-'+id,score);
+      }
+      if(validName(name)){names.set(id,name);store('friend-name-'+id,name)}
+      replies.set(id,bits);store('reply-'+id,bits);flushRounds();
+    }
+    function stopCheck(id){
+      const job=checks.get(id);
+      if(job){
+        checks.delete(id);clearTimeout(job.timer);job.off?.();
+      }
+    }
+    function stopAll(){
+      clearTimeout(refreshTimer);
+      for(const id of checks.keys())stopCheck(id);
+    }
+    function startCheck(round,force=false,initialList){
+      const {id,seat}=round.match;
+      if(!force&&checks.has(id))return;
+      stopCheck(id);
+      const job={state:'checking'};
+      checks.set(id,job);
+      const current=()=>checks.get(id)===job;
+      const state=value=>{
+        if(!current())return;
+        clearTimeout(job.timer);job.state=value;renderStatus(round);
+      };
+      const fail=e=>state(e?.code==='permission-denied'?'denied':'failed');
+      const postedKey='posted-'+id+'-'+seat;
+      const posted=read(postedKey,false);
+      let list=initialList;
+      async function getList(){
+        if(!list){
+          dictionaryWords??=await TrainerWords.words();
+          list=[...TrainerWords.solve(round.grid,dictionaryWords)].sort();
+        }
+        return list;
+      }
+      async function receive(bits,name){
+        try{
+          const other=unpack(await getList(),bits);
+          if(!current())return;
+          const fresh=peerFor(round)==null;
+          stopCheck(id);
+          remember(round,bits,sum(other),name);
+          renderStatus(round);
+          if(fresh&&mode!=='playing'&&!document.hidden&&
+             (currentReview?.id===id||($('historyDialog').open&&historyMulti)))buzz('result');
+        }catch{fail()}
+      }
+      async function run(){
+        const peer=peerFor(round);
+        if(peer!=null&&posted){await receive(peer,opponent(round));return}
+        if(!cloud||!navigator.onLine||document.hidden){state(navigator.onLine?'failed':'offline');return}
+        renderStatus(round);
+        job.timer=setTimeout(()=>state('failed'),12000);
+        const words=posted?null:(round.match.bits??packWords(await getList(),new Set(round.found)));
+        if(!current())return;
+        job.off=cloud.exchange(id,seat,words,receive,fail,round.match.guest,{
+          owner:round.owner,posted,name:validName(round.match.name)?round.match.name:undefined,
+          postedNow:()=>store(postedKey,true),
+          waiting:()=>state('waiting')
+        });
+      }
+      run().catch(fail);
+    }
+    function reconcile(force=false){
+      if(document.hidden||!navigator.onLine){stopAll();return}
+      const targets=new Map(),lookup=new Map(),recent=[];
+      const watchingHistory=$('historyDialog').open&&historyMulti;
+      for(const list of rounds.values())for(const r of list){
+        if(!r.match?.seat)continue;
+        const id=r.shareId;
+        const needsPost=r.match.direct&&!read('posted-'+id+'-'+r.match.seat,false);
+        if(!needsPost&&peerFor(r)!=null&&Number.isSafeInteger(scoreFor(r))){
+          if(checks.has(id)){stopCheck(id);renderStatus(r)}
+          else if(id===currentReview?.id)renderStatus(r);
+          continue;
+        }
+        lookup.set(id,r);
+        if(id===currentReview?.id&&mode==='review')targets.set(id,r);
+        if(Date.now()-r.at<7*86400000)recent.push(r);
+      }
+      for(const r of recent.sort((a,b)=>b.at-a.at).slice(0,3))targets.set(r.shareId,r);
+      if(watchingHistory){
+        const box=$('historyDialog').getBoundingClientRect();
+        for(const el of $('historyDialog').querySelectorAll('[data-match-status]')){
+          const pos=el.getBoundingClientRect(),id=el.dataset.matchStatus;
+          if(pos.height&&pos.bottom>=box.top-120&&pos.top<=box.bottom+120&&lookup.has(id))targets.set(id,lookup.get(id));
+        }
+      }
+      for(const [id,job] of checks){
+        if(!targets.has(id)&&job.state!=='checking')stopCheck(id);
+      }
+      for(const [id,r] of targets)startCheck(r,force);
+    }
+    function queueChecks(){
+      clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>reconcile(),60);
+    }
+    function wake(){
+      if(document.hidden)return;
+      for(const [id,j] of checks)if(['denied','failed','offline'].includes(j.state))stopCheck(id);
+      queueChecks();
+    }
+    function pause(){
+      stopAll();
+      for(const list of rounds.values())for(const r of list){
+        if(r.match?.seat&&peerFor(r)==null)renderStatus(r);
+      }
+    }
+    window.addEventListener('offline',pause);
+    window.addEventListener('online',wake);
+    window.addEventListener('pageshow',wake);
+    window.addEventListener('focus',wake);
+    document.addEventListener('visibilitychange',()=>document.hidden?stopAll():wake());
+    $('historyDialog').addEventListener('close',queueChecks);
+    for(const id of ['historyScroll','attemptList'])$(id).addEventListener('scroll',queueChecks,{passive:true});
+    $('refreshMatches').onclick=()=>{
+      reconcile(true);
+      $('refreshMatches').disabled=true;$('refreshMatches').textContent=navigator.onLine?'Checking…':'Offline';
+      setTimeout(()=>{$('refreshMatches').disabled=false;$('refreshMatches').textContent='Refresh'},1100);
+    };
     function sharedRound(round,archive){
       const {id,seat}=round.match,grid=round.grid;
       const button=$('challengeAgain'),list=[...answers].sort(),own=new Set(round.found);
-      const bits=packWords(list,own),fallback=invite({id,grid})+'.'+seat+'.'+bits;
-      let peer=round.peer??replies.get(id)??read('reply-'+id,null),other,failed=false;
+      const bits=packWords(list,own);
+      const base=round.match.shared||round.match.played?playedLink(round,round.match.name):invite({id,grid});
+      const fallback=base+'.'+seat+'.'+bits;
+      let other;
       const waitingNow=()=>shownRound===round&&mode==='review'&&dialog.open&&!$('duelSend').hidden;
+      function waitingText(){
+        const phase=status(round);
+        $('duelTitle').textContent={waiting:'Waiting for friend',checking:'Checking results…',offline:'You’re offline',failed:'Couldn’t check results',denied:'Score saved here'}[phase];
+        $('sendText').textContent={
+          waiting:'Your score is in. This updates automatically when your friend finishes.',
+          checking:'Checking for your friend’s score. You can leave and return through History → Multiplayer.',
+          offline:'Your score is saved here. We’ll check again when you reconnect.',
+          failed:'Try checking again, or exchange score links to compare directly.',
+          denied:'Open this match in the browser you played in, or ask your friend for their score link.'
+        }[phase];
+        $('checkResults').hidden=!cloud;
+        $('checkResults').disabled=phase==='checking'||phase==='offline';
+        $('checkResults').textContent=phase==='checking'?'Checking…':'Check results';
+      }
       function action(){
         if(other){compare({grid,list,first:own,second:other},1,round);return}
-        show('duelSend',failed?'Score saved':'Waiting for friend');
+        show('duelSend','Checking results…');
         $('sendInfo').replaceChildren(element('strong','You · '+format(round.score)+' pts'),
           element('small',titleFor(Math.sqrt(grid.length))+' · '+own.size+' of '+list.length+' words'));
-        $('sendText').textContent=failed?'Automatic results are unavailable. Send this score link so your friend can compare.':
-          'Scores appear here when you both finish. You can also return through History → Multiplayer.';
+        $('checkResults').onclick=()=>startCheck(round,true,list);
+        waitingText();
         shareLink(fallback,true);
-        $('linkHint').textContent='Optional · Send your score directly if automatic results are delayed.';
+        $('linkHint').textContent='You can also share your score directly.';
         $('duelShare').querySelector('span').textContent='Send score';
         $('duelCopy').textContent='Copy score link';
         $('duelFooter').hidden=false;
@@ -1481,29 +1880,33 @@ function makeSortMenu(id,restore,defaultColumn,changed){
         $('duelRematch').textContent='New challenge';
         $('duelRematch').onclick=()=>setup();
       }
-      function failure(){
-        if(other)return;
-        failed=true;
-        if(waitingNow())action();
-      }
-      function accept(result){
-        try{other=unpack(list,result)}catch{failure();return}
-        remember(round,result,sum(other));
-        if(historyMulti&&$('historyDialog').open&&!$('historyOverview').hidden)rebuildHistory();
+      function update(source){
         if(shownRound!==round||mode!=='review')return;
-        button.textContent='Compare';
-        if(waitingNow())action();
+        const peer=peerFor(source);
+        if(peer!=null){
+          try{
+            other=unpack(list,peer);
+            if(!Number.isSafeInteger(scoreFor(source)))remember(round,peer,sum(other),opponent(source));
+            if(validName(source.friendName))round.friendName=source.friendName;
+          }catch{}
+        }
+        button.textContent=other?'Compare':'Results';
+        if(waitingNow()){if(other)action();else waitingText()}
       }
-      button.onclick=action;button.textContent='Results';
-      if(peer!=null)accept(peer);
-      if(cloud&&(!other||!archive)){
-        stopExchange=cloud.exchange(id,seat,bits,accept,failure,round.match.guest);
-      }else if(!cloud)failure();
+      currentReview={id,update};
+      button.onclick=action;update(round);
+      if(!other||!archive)startCheck(round,['denied','failed'].includes(checks.get(id)?.state),list);
       if(!archive)action();
     }
     async function openShared(payload,v){
-      if(!/^2\.[0-9a-f]{32}\.[A-Za-z0-9_-]{22,34}(?:\.[ab]\.[A-Za-z0-9_-]{0,3000})?$/.test(payload))throw Error();
-      const [,id,data,sender,bits]=payload.split('.'),grid=readGrid(data);
+      const played=payload.startsWith('3.');
+      const pattern=played?
+        /^3\.[0-9a-f]{32}\.[A-Za-z0-9_-]{22,34}\.(0|80)\.[A-Za-z0-9_]{3,20}\.\d{1,9}(?:\.[ab]\.[A-Za-z0-9_-]{0,2999})?$/:
+        /^2\.[0-9a-f]{32}\.[A-Za-z0-9_-]{22,34}(?:\.[ab]\.[A-Za-z0-9_-]{0,3000})?$/;
+      if(!pattern.test(payload))throw Error();
+      const [,id,data,...fields]=payload.split('.'),grid=readGrid(data,played);
+      const [time,name,target]=played?fields:[80],duration=Number(time);
+      const [sender,bits]=played?fields.slice(3):fields;
       await historyReady;
       if(navigator.onLine)await Promise.race([restored,new Promise(done=>setTimeout(done,2800))]);
       try{dictionaryWords=await TrainerWords.words()}
@@ -1512,7 +1915,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
       const local=attemptsFor(grid).find(r=>r.shareId===id);
       const friend=bits!=null?unpack([...TrainerWords.solve(grid,dictionaryWords)].sort(),bits):null;
       if(local){
-        if(sender&&sender!==local.match.seat)remember(local,bits,sum(friend));
+        if(sender&&sender!==local.match.seat&&peerFor(local)==null)remember(local,bits,sum(friend),name);
         dialog.close();
         if(stage.classList.contains('learning'))$('playTab').click();
         await load(false,{round:local,reviewOnly:true});
@@ -1520,20 +1923,25 @@ function makeSortMenu(id,restore,defaultColumn,changed){
         return;
       }
       const seat=read('outgoing-'+id,false)?'a':sender==='b'?'a':'b';
-      received={grid,id,seat};
-      if(sender&&sender!==seat)received.peer=bits;
+      received={grid,id,seat,duration,played};
+      if(sender&&sender!==seat){received.peer=bits;received.peerName=name}
       show('duelInvite','Friend challenge');
-      $('inviteInfo').textContent=titleFor(Math.sqrt(grid.length))+' · 1:20 · Starter dictionary';
+      $('inviteInfo').textContent=titleFor(Math.sqrt(grid.length))+' · '+(duration?'1:20':'Untimed')+' · Starter dictionary';
+      if(played){
+        $('inviteText').textContent=name+' already played this board and scored '+format(Number(target))+' points. Can you beat it?';
+        $('inviteClock').hidden=!duration;
+      }
     }
     function start(match){
       if(mode==='playing'||!dialog.open)return;
       const {grid,id,seat}=match;
-      active=seat?{id,seat,guest:!user}:{id,opponent:match.host};
-      if(match.peer!=null)active.peer=match.peer;
+      active=seat?{id,seat,guest:!user,name:username}:{id,opponent:match.host};
+      if(match.played)active.played=true;
+      if(match.peer!=null){active.peer=match.peer;active.peerName=match.peerName}
       if(read('sent-board',null)?.id===id)store('sent-board',null);
       if(stage.classList.contains('learning'))$('playTab').click();
       dialog.close();
-      load(false,{round:{grid,duration:80,source:'simulated'},challenge:true});
+      load(false,{round:{grid,duration:match.duration??80,source:'simulated'},challenge:true});
     }
     $('startDuel').onclick=async()=>{
       if(!draft?.sent)return;
@@ -1552,12 +1960,17 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     function finish(round){
       if(active){
         round.shareId=active.id;round.match=active;
-        if(active.peer!=null){round.peer=active.peer;delete active.peer}
+        if(active.seat)active.bits=packWords([...answers].sort(),new Set(round.found));
+        if(active.peer!=null){
+          round.peer=active.peer;active.direct=true;
+          if(validName(active.peerName))round.friendName=active.peerName;
+          delete active.peer;delete active.peerName;
+        }
         active=null;
       }else if(round.duration===80&&round.source==='simulated')round.shareId=code();
     }
     function reviewRound(round,archive){
-      stopExchange?.();stopExchange=null;
+      currentReview=null;queueChecks();
       if(round.match?.seat)return sharedRound(round,archive);
       const button=$('challengeAgain'),reply=round.shareId&&(replies.get(round.shareId)||read('reply-'+round.shareId,null));
       const guest=round.match?.opponent!==undefined;
@@ -1590,7 +2003,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
       show(null,'Opening challenge…');
       const v=viewToken;
       try{
-        if(payload.startsWith('2.')){await openShared(payload,v);return}
+        if(payload.startsWith('2.')||payload.startsWith('3.')){await openShared(payload,v);return}
         if(payload.length>6000||!/^1\.[0-9a-f]{12}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*(\.[A-Za-z0-9_-]*)?$/.test(payload))throw Error();
         const [,id,data,host,reply]=payload.split('.'),grid=readGrid(data);
         await historyReady;
@@ -1625,7 +2038,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     function afterRound(){
       if(waiting){waiting=false;receive()}
     }
-    return {receive,finish,reviewRound,afterRound,sum};
+    return {receive,finish,reviewRound,afterRound,sharePlayed,sum,summary,queueChecks,stopAll,peerFor,scoreFor,opponent};
   })();
   const historyReady=readHistory();
   soundSwitch();syncSize();load().then(challenges.receive);
@@ -1658,12 +2071,12 @@ function makeSortMenu(id,restore,defaultColumn,changed){
             });
             if(!updated)return retry();
           }
-          $('learnStyle').href='./learn.css?v=15-current';
+          $('learnStyle').href='./learn.css?v=16-current';
         }
       }
     }
     const script=document.createElement('script');
-    script.src='./learn.js?v=15';
+    script.src='./learn.js?v=16';
     script.onload=()=>{if(window.ratesReady)tab.disabled=false;else retry()};
     script.onerror=retry;
     document.head.append(script);

@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="./icon-180.png">
 <link rel="icon" href="./icon-192.png">
 <link rel="stylesheet" href="./style.css">
-<link rel="stylesheet" href="./learn.css?v=15" id="learnStyle">
+<link rel="stylesheet" href="./learn.css?v=16" id="learnStyle">
 <script src="./boards.js" defer></script>
 <script src="./search.js" defer></script>
 <script src="./firebase.js" defer></script>
@@ -103,7 +103,10 @@
   <span>Sort <b id="reviewOrder"></b></span>
  </button>
  <div id="summary" hidden>
-  <div class="filters" role="group" aria-label="Review words"><button id="missed" aria-pressed="true">Missed</button><button id="found" aria-pressed="false">Found</button></div>
+  <div class="review-toolbar">
+   <div class="filters" role="group" aria-label="Review words"><button id="missed" aria-pressed="true">Missed</button><button id="found" aria-pressed="false">Found</button></div>
+   <button id="sharePlayed" class="soft" aria-label="Share board" aria-haspopup="dialog"><svg aria-hidden="true"><use href="#shareIcon"/></svg>Share</button>
+  </div>
   <button id="boardScores" hidden></button>
   <div id="reviewStatus" role="status" hidden></div>
   <div id="words" aria-label="Review paths"></div>
@@ -124,8 +127,12 @@
 </template>
 <dialog id="challengeDialog" aria-labelledby="duelTitle">
  <div class="dialog-title"><h2 id="duelTitle">Challenge a friend</h2><button class="round" data-close aria-label="Close challenge"><svg><use href="#close"/></svg></button></div>
+ <div id="duelIdentity" hidden>
+  <span>Playing as <strong id="duelUsername"></strong></span>
+  <button id="duelSignIn" hidden>Sign in with Google</button>
+ </div>
  <section id="duelSetup">
-  <p>Send the board first, then play. You each get 80 seconds on the same hidden board.</p>
+  <p>Send the board first, then play. You each get 80 seconds.</p>
   <div id="duelSizes" role="group" aria-label="Challenge board size">
    <button data-duel-size="4" aria-pressed="true"><svg viewBox="0 0 40 40" aria-hidden="true"><use href="#fourGrid"/></svg>4×4</button>
    <button data-duel-size="5" aria-pressed="false"><svg viewBox="0 0 50 50" aria-hidden="true"><use href="#fiveGrid"/></svg>5×5</button>
@@ -136,17 +143,27 @@
  </section>
  <section id="duelInvite" hidden>
   <div class="duel-banner" id="inviteInfo"></div>
-  <p>You have 80 seconds on the same board. Your friend’s words and score stay hidden until you finish.</p>
+  <p id="inviteText">You have 80 seconds on the same board. Your friend’s words and score stay hidden until you finish.</p>
   <button id="acceptDuel" class="gold wide">Start challenge</button>
-  <small>The timer starts as soon as the board appears.</small>
+  <small id="inviteClock">The timer starts as soon as the board appears.</small>
+ </section>
+ <section id="duelPlayed" hidden>
+  <div class="duel-banner" id="playedMessage"></div>
+  <small id="playedBy"></small>
  </section>
  <section id="duelSend" hidden>
   <div class="duel-banner" id="sendInfo"></div>
-  <p id="sendText">Send the link to your friend. After they play, they can send the results back so you can compare words.</p>
+  <p id="sendText" role="status"></p>
+  <button id="checkResults" class="soft wide" hidden>Check results</button>
  </section>
  <section id="duelCompare" hidden>
   <div id="duelCards"></div>
   <div id="duelVerdict"></div>
+  <button id="labelFriend" hidden>Name this friend</button>
+  <div id="editFriend" hidden>
+   <input maxlength="20" id="friendLabel" aria-label="Friend label on this device" placeholder="Label on this device" autocapitalize="none" autocomplete="off">
+   <button class="soft" id="saveFriend">Save</button>
+  </div>
   <div id="duelTabs" role="group" aria-label="Compare words"></div>
   <div id="duelWords" aria-live="polite"></div>
  </section>
@@ -155,12 +172,13 @@
    <button id="duelShare" class="gold"><svg><use href="#shareIcon"/></svg><span>Share link</span></button>
    <button id="duelCopy" class="soft">Copy link</button>
   </div>
-  <input id="duelURL" aria-label="Challenge link" readonly hidden>
+  <textarea rows="4" id="duelURL" aria-label="Challenge link" readonly hidden></textarea>
   <small id="linkHint"></small>
  </section>
  <div id="duelNote" role="status" hidden></div>
  <div id="duelFooter" hidden>
   <button class="soft" id="duelReview" data-close>Review board</button>
+  <button class="soft" id="shareCompared" hidden aria-label="Share board"><svg aria-hidden="true"><use href="#shareIcon"/></svg>Share</button>
   <button class="soft" id="duelRematch">Rematch</button>
  </div>
 </dialog>
@@ -178,6 +196,7 @@
   </div>
   <div class="history-tools">
    <span id="historyCount"></span>
+   <button id="refreshMatches" hidden>Refresh</button>
    <select id="historySize" aria-label="Filter history by board size">
     <option value="0">All sizes</option><option value="4">4×4</option><option value="5">5×5</option>
    </select>
@@ -256,12 +275,28 @@
 </dialog>
 <dialog id="prefs" aria-labelledby="pref-title">
  <div class="dialog-title"><h2 id="pref-title">Practice settings</h2><button class="round" data-close aria-label="Close settings"><svg><use href="#close"/></svg></button></div>
+ <section id="profileSettings">
+  <div class="profile-heading"><label for="username">Username</label>
+   <button id="profileSignIn" hidden>Sign in with Google</button>
+   <button id="profileAccount" hidden>Account</button>
+  </div>
+  <div class="profile-input">
+   <input id="username" type="text" maxlength="20" minlength="3" pattern="[A-Za-z0-9_]{3,20}" autocapitalize="none" autocomplete="off" autocorrect="off" spellcheck="false" aria-describedby="profileStatus" enterkeyhint="done">
+   <button class="gold" id="saveName">Save</button>
+  </div>
+  <small id="profileStatus" role="status"></small>
+ </section>
  <div id="volumeControl">
   <label for="volumeSlider">Sound effects <output id="volumeValue" for="volumeSlider"></output></label>
   <input id="volumeSlider" type="range" min="0" max="100" step="1" value="35">
   <button id="testSound" class="soft">Test sound</button>
   <label id="mediaOption" hidden><input type="checkbox" id="playback">Play in Silent Mode (may pause music)</label>
   <div id="audioStatus" role="status" hidden></div>
+  <div id="touchFeedback" hidden>
+   <label><input type="checkbox" id="vibration">Vibration</label>
+   <button class="soft" id="testVibration">Test vibration</button>
+   <small id="vibrationNote" hidden></small>
+  </div>
  </div>
  <div id="setup">
   <label class="row">Round length<select id="length"><option value="80">1 min 20 sec</option><option value="0">Untimed</option></select></label>

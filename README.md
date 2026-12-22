@@ -17,6 +17,10 @@ The browser receives the [public Firebase web identifier](https://firebase.googl
 
 ## Data access
 
-Sign in through History to sync rounds to a Google account. Guests can play locally. Challenges use a private invitation link and exchange submitted word lists through Firebase. Anyone with the link can join an available seat, so send it only to your intended opponent.
+Use Settings to change the randomly assigned guest name. Sign in with Google from Settings, History or a challenge to sync the username and private history. Players see the username you used for a match. Names are editable and do not verify identity.
+
+Use Challenge to send a fresh board before playing. To send a completed board, select Share in review or beside the score in History. The invitation includes your username, board, time limit and score. After both players submit, the app compares word lists through Firebase. Anyone with the link can claim an open seat. Share it with one opponent and open Share again for each new opponent.
+
+History checks recent and visible matches while the site is open. A guest match still awaiting a result may need to be opened in its original browser. Manual score links contain the submitted words. Local labels for older matches stay on the device.
 
 The deployed Firestore rules control data access. The copy in `firestore.rules` documents those rules. Publishing Pages leaves them unchanged.
