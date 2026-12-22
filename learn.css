@@ -454,3 +454,35 @@ html:has(#longer[open]){overflow:hidden}
 #shareCompared svg{width:16px;height:16px}
 #challengeDialog #duelFooter:has(#shareCompared:not([hidden])) button{min-width:0;padding-inline:5px}
 @media(max-width:366px){#shareCompared svg{display:none}}
+
+/* Group scores and head-to-head word comparisons */
+#rankInfo{font-size:14px;font-weight:750;color:#ffe4a2;margin:7px 0 10px}
+#playersList{display:flex;flex-direction:column;gap:4px;overflow:auto;overscroll-behavior:contain;max-height:clamp(118px,27dvh,280px);scrollbar-width:thin}
+.player-score{display:grid;grid-template-columns:29px minmax(0,1fr) auto auto;align-items:center;gap:8px;text-align:left;flex:none;font-size:14px;min-height:46px;border:1px solid transparent;background:#113528a1;border-radius:12px;padding:7px 10px;line-height:1.13;font-variant-numeric:tabular-nums}
+.player-score b{text-align:center;color:#bedbb8;font-size:13px}
+.player-score.top-score b,.player-score strong{color:#ffe09a}
+.player-score strong{font-size:17px;min-width:52px;text-align:right}
+.player-score.my-score{background:#416735;border:1px solid #c9f492}
+.player-name{font-weight:800;overflow-wrap:anywhere}
+#challengeDialog .player-name small{font-size:11px;text-align:left;overflow-wrap:anywhere;line-height:1.12;margin:2px 0 0}
+.player-count{color:#dbefcf;font:600 11px system-ui}
+#playersList .player-score[aria-pressed=true]{background:#284a35;color:#fff9db;box-shadow:inset 0 0 0 1px #ffdc88;border-color:#ffdc88;text-shadow:none}
+#groupStatus{text-align:center;margin:9px 0 11px;line-height:1.3;font:600 12px/1.3 system-ui;color:#cee9bc}
+#standings:not([hidden])~#duelVerdict{color:#ffe3a4;overflow-wrap:anywhere}
+#standings:not([hidden])~#duelTabs{margin-top:8px}
+@media(max-width:360px){
+ .player-score{padding:6px;gap:4px;font-size:13px;grid-template-columns:24px minmax(0,1fr) auto auto}
+ .player-score strong{font-size:15px;min-width:45px}
+ .player-count{font-size:10px}
+}
+@media(max-height:650px){
+ #rankInfo{margin:4px 0 7px}
+ #groupStatus{margin:6px 0}
+ #playersList{max-height:31dvh}
+ .player-score{min-height:40px;padding-block:4px}
+ #standings:not([hidden])~#duelWords{height:14dvh}
+}
+
+#nativeJoin{font:650 14px/1.4 system-ui;color:#ffe3a4;text-align:center;margin-top:12px}
+#nativeJoin summary{padding:6px}
+#nativeLink{margin:8px 0;background:#153829;color:#fff;border:1px solid #c0eba0aa;border-radius:12px;font-size:16px;width:100%;padding:12px;user-select:text;-webkit-user-select:text}

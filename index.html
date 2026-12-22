@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="./icon-180.png">
 <link rel="icon" href="./icon-192.png">
 <link rel="stylesheet" href="./style.css">
-<link rel="stylesheet" href="./learn.css?v=16" id="learnStyle">
+<link rel="stylesheet" href="./learn.css?v=17" id="learnStyle">
 <script src="./boards.js" defer></script>
 <script src="./search.js" defer></script>
 <script src="./firebase.js" defer></script>
@@ -132,13 +132,18 @@
   <button id="duelSignIn" hidden>Sign in with Google</button>
  </div>
  <section id="duelSetup">
-  <p>Send the board first, then play. You each get 80 seconds.</p>
+  <p>Share first, then play. You each get 80 seconds. Finish to see the leaderboard.</p>
   <div id="duelSizes" role="group" aria-label="Challenge board size">
    <button data-duel-size="4" aria-pressed="true"><svg viewBox="0 0 40 40" aria-hidden="true"><use href="#fourGrid"/></svg>4×4</button>
    <button data-duel-size="5" aria-pressed="false"><svg viewBox="0 0 50 50" aria-hidden="true"><use href="#fiveGrid"/></svg>5×5</button>
   </div>
   <button id="startDuel" class="gold wide" disabled>Start challenge</button>
   <button id="newInvite" hidden>Make a different board</button>
+  <details id="nativeJoin" hidden>
+   <summary>Join with a link</summary>
+   <input id="nativeLink" placeholder="Paste a challenge link" aria-label="Challenge link to join" autocomplete="off" autocapitalize="none" spellcheck="false">
+   <button class="soft wide" id="nativeOpen">Open challenge</button>
+  </details>
   <small>The timer starts as soon as the board appears.</small>
  </section>
  <section id="duelInvite" hidden>
@@ -157,6 +162,12 @@
   <button id="checkResults" class="soft wide" hidden>Check results</button>
  </section>
  <section id="duelCompare" hidden>
+  <section id="standings" hidden aria-label="Group results">
+   <div id="rankInfo"></div>
+   <div id="playersList" aria-label="Player standings"></div>
+   <div id="groupStatus" role="status"></div>
+   <button id="retryGroup" class="soft wide" hidden>Retry</button>
+  </section>
   <div id="duelCards"></div>
   <div id="duelVerdict"></div>
   <button id="labelFriend" hidden>Name this friend</button>

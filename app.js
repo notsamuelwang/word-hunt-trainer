@@ -202,6 +202,10 @@ function makeSortMenu(id,restore,defaultColumn,changed){
   // Keep locally played rounds in IndexedDB. A guest session joins exactly
   // one Google account when the player signs in on this device.
   const cloud=location.protocol==='file:'?null:window.TrainerCloud;
+  const nativeTouch=window.webkit?.messageHandlers?.trainerFeedback;
+  // The optional iPhone build runs as a separate guest. Google sign-in stays
+  // in Safari, outside the embedded browser.
+  const guestOnly=!!nativeTouch;
   const deviceRounds=[],remoteRounds=new Map(),claims=new Map();
   const roundKey=r=>r.grid+'_'+r.at;
   let resolveRestore;
@@ -232,11 +236,11 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     }
     $('saveName').disabled=field.value.trim()===username;
     $('duelUsername').textContent=username;
-    $('profileSignIn').hidden=$('duelSignIn').hidden=!!user||!cloud;
+    $('profileSignIn').hidden=$('duelSignIn').hidden=!!user||!cloud||guestOnly;
     $('profileAccount').hidden=!user;
     $('profileStatus').textContent=user?
       (profilePending?'Saved here · Waiting to sync':'Signed in with Google · Shared in new matches'):
-      'Friends see this name. Sign in to sync your history.';
+      guestOnly?'Friends see this name. Games are saved on this iPhone.':'Friends see this name. Sign in to sync your history.';
   }
   async function sendName(){
     if(!user||!cloud?.saveProfile||writingName)return;
@@ -313,10 +317,10 @@ function makeSortMenu(id,restore,defaultColumn,changed){
   drawProfile(true);
   function accountUI(state=syncState){
     syncState=state;
-    $('accountAction').hidden=!cloud;
+    $('accountAction').hidden=!cloud||guestOnly;
     $('accountAction').textContent=user?'Sign out':'Sign in with Google';
-    $('accountName').textContent=user?user.email:'Save your history';
-    $('syncState').textContent=!cloud?'On this device only. Open the website to sync.':
+    $('accountName').textContent=user?user.email:guestOnly?'Saved on this iPhone':'Save your history';
+    $('syncState').textContent=guestOnly?'Open the website in Safari for Google sign-in.':!cloud?'On this device only. Open the website to sync.':
       user&&!navigator.onLine?'Offline · Will sync when online':state||
       (user?'Syncing…':'Sign in to sync these rounds across devices.');
     $('retrySync').hidden=!user||state!=='Sync paused';
@@ -326,6 +330,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     for(const r of deviceRounds){
       if(ownerOf(r)!==(user?.uid||null))continue;
       const key=roundKey(r),remote=visible.get(key);
+      if(remote?.standings)r.standings=remote.standings;
       if(remote?.peer!=null){r.peer=remote.peer;r.friendScore=remote.friendScore;r.friendName=remote.friendName}
       visible.set(key,r);
     }
@@ -351,6 +356,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
          !r.found.every(w=>typeof w==='string'&&/^[A-Z]{3,25}$/.test(w)))return;
       if(r.match&&(!/^(?:[a-f0-9]{12}|[a-f0-9]{32})$/.test(r.shareId)||r.shareId!==r.match.id||
          (r.match.seat!==undefined&&!['a','b'].includes(r.match.seat))))return;
+      if(r.match?.player&&(!/^[a-f0-9]{32}$/.test(r.match.player)||!validName(r.match.name)))return;
       delete r.session;
       r.owner=user.uid;
       return r;
@@ -365,7 +371,9 @@ function makeSortMenu(id,restore,defaultColumn,changed){
       const peer=r.match?challenges.peerFor(r):null;
       const name=peer!=null?challenges.opponent(r):'';
       const score=peer!=null?challenges.scoreFor(r):null;
-      if(existing&&(peer==null||(existing.peer!=null&&(!name||existing.friendName)&&
+      const group=r.match?.player&&r.match.guest?challenges.standings(r):null;
+      const more=group?.rows?.length>(existing?.standings?.rows?.length||0);
+      if(existing&&!more&&(peer==null||(existing.peer!=null&&(!name||existing.friendName)&&
         (!Number.isSafeInteger(score)||Number.isSafeInteger(existing.friendScore)))))continue;
       const {owner,session,...data}=r;
       if(peer!=null){
@@ -373,6 +381,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
         if(name)data.friendName=name;
         if(Number.isSafeInteger(score))data.friendScore=score;
       }
+      if(more)data.standings=group;
       const record=JSON.stringify(data);
       if(record.length<80000&&parseRound(key,record))missing.set(key,record);
     }
@@ -673,14 +682,14 @@ function makeSortMenu(id,restore,defaultColumn,changed){
   $('playback').checked=read('playback',true);
   // Sound and touch feedback have independent preferences. Some WebKit versions
   // only produce tactile feedback for a native switch during a touch gesture.
-  const directVibration=typeof navigator.vibrate==='function';
+  const directVibration=!!nativeTouch||typeof navigator.vibrate==='function';
   const touchSwitch=!directVibration&&navigator.maxTouchPoints>0&&'switch' in document.createElement('input')
     && /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent);
   const vibration=$('vibration');
   vibration.checked=read('vibration',true)!==false;
   $('touchFeedback').hidden=!directVibration&&!touchSwitch&&!navigator.maxTouchPoints;
   $('vibrationNote').hidden=directVibration;
-  $('vibrationNote').textContent=touchSwitch?'Some iOS versions limit vibration on websites.':'This browser does not support vibration.';
+  $('vibrationNote').textContent=touchSwitch?'iPhone Safari may give a light click on touch. Full vibration patterns need a native app.':'This browser does not support vibration.';
   vibration.disabled=$('testVibration').disabled=!directVibration&&!touchSwitch;
   if(vibration.disabled)vibration.checked=false;
   let lastTouch=-100;
@@ -690,8 +699,9 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     if(kind==='tile'&&now-lastTouch<32)return;
     lastTouch=now;
     try{
+      if(nativeTouch){nativeTouch.postMessage(kind);return}
       if(directVibration){
-        const pattern={tile:8,good:24,bad:13,again:12,finish:[24,65,32],result:[35,65,35],test:[24,55,26]};
+        const pattern={tile:8,good:24,bad:13,again:[10,36,10],finish:[24,65,32],result:[35,65,35],test:[24,55,26]};
         navigator.vibrate(pattern[kind]||12);
       }else if(touchSwitch&&kind!=='result'&&navigator.userActivation?.isActive!==false){
         const label=document.createElement('label'),control=document.createElement('input');
@@ -705,6 +715,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
   vibration.onchange=()=>{
     store('vibration',vibration.checked);
     if(vibration.checked)buzz('test');
+    else if(nativeTouch)nativeTouch.postMessage('stop');
     else if(directVibration){try{navigator.vibrate(0)}catch{}}
   };
   $('testVibration').onclick=()=>{
@@ -1434,7 +1445,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     if(document.hidden)leavePage();
     else returnToPage();
   });
-  // Fresh challenges use v2. Shared past attempts use v3. Legacy v1 links still work.
+  // New groups have a v4 link. Legacy challenges keep their original two-player access.
   const challenges=(()=>{
     const dialog=$('challengeDialog');
     const sizes=[...document.querySelectorAll('[data-duel-size]')];
@@ -1473,6 +1484,8 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     }
     function show(section,title){
       viewToken++;pendingShare=null;
+      $('standings').hidden=true;
+      for(const id of ['duelCards','duelVerdict','duelTabs','duelWords'])$(id).hidden=false;
       $('inviteText').textContent='You have 80 seconds on the same board. Your friend’s words and score stay hidden until you finish.';
       $('inviteClock').hidden=false;
       dialog.insertBefore($('duelLinks'),$('duelNote'));
@@ -1501,29 +1514,30 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     let draft,pendingShare;
     // A completed-board invite has a target score and no answers. For
     // comparisons we recalculate both scores from the shared word lists.
-    // Each new invitation has its own two seats.
+    // Re-sharing the same attempt invites more friends into the same group.
     const playedLink=(r,name)=>['3',r.shareId,encode(r.grid),r.duration,name,r.score].join('.');
     function sharePlayed(r){
       if(!r||mode==='playing')return;
       const {grid,duration,source,score,seconds,possible}=r;
-      const n=Math.sqrt(grid.length),id=code(16),name=username;
+      const prior=r.match?.player?r:attemptsFor(grid).find(a=>a.match?.player&&a.match.originalAt===r.at);
+      const n=Math.sqrt(grid.length),id=prior?.shareId||code(16),name=prior?.match.name||username;
       show('duelPlayed','Share this board');
-      const match={id,seat:'a',guest:!user,name,shared:true};
+      const match={id,seat:'a',guest:!user,name,shared:true,player:code(16),originalAt:r.at};
       const copy={grid,duration,source,score,seconds,possible,found:[...r.found],shareId:id,match};
-      pendingShare={round:copy,account:user?.uid,session:guestSession};
-      shareLink(playedLink(copy,name),false);
+      pendingShare={round:prior||copy,account:user?.uid,session:guestSession};
+      shareLink(['4',id,encode(grid),duration,name,score].join('.'),false);
       linkText='I already played this '+titleFor(n)+' board and scored '+format(score)+' points. '+
         (duration?'Can you beat me in 80 seconds?':'It’s untimed. Can you beat my score?');
       $('playedMessage').textContent=linkText;
       $('playedBy').textContent='Playing as '+name;
       $('duelShare').querySelector('span').textContent='Share board';
       $('duelCopy').textContent='Copy message';
-      $('linkHint').textContent='Send to one friend. You can compare words in Multiplayer history after they finish.';
+      $('linkHint').textContent='Send this link to your group. Everyone who finishes can see the leaderboard and compare words.';
     }
     $('sharePlayed').onclick=()=>sharePlayed(shownRound);
     function recordShare(){
       const {round,account,session}=pendingShare;
-      if(round.at)return;
+      if(round.at!==undefined)return;
       if(user?.uid!==account||session!==guestSession){
         note('Account changed. Share again from your history to track results.');
         return;
@@ -1556,12 +1570,12 @@ function makeSortMenu(id,restore,defaultColumn,changed){
         await navigator.clipboard.writeText(url);
         if(v!==viewToken)return;
         markShared(v);
-        $('linkHint').textContent=pendingShare?'Copied! Send the message to one friend. Check Multiplayer history for their score.':'Copied! Send the link in a message'+($('duelSetup').hidden?'.':', then tap Start.');
+        $('linkHint').textContent=pendingShare?'Copied! Send the same message to as many friends as you like.':'Copied! Send the link in a message'+($('duelSetup').hidden?'.':', then tap Start.');
       }catch{
         if(v!==viewToken)return;
         const field=$('duelURL');field.value=url;field.hidden=false;field.focus();field.select();
         field.setSelectionRange(0,url.length);
-        $('linkHint').textContent='Copy the selected link and send it to your friend.';
+        $('linkHint').textContent='Copy the selected message and send it to your friends.';
       }
     };
     $('duelURL').oncopy=()=>markShared(viewToken);
@@ -1571,23 +1585,25 @@ function makeSortMenu(id,restore,defaultColumn,changed){
         await navigator.share({title:'Word Trainer',text:linkText,url:link});
         if(v!==viewToken)return;
         markShared(v);
-        if(pendingShare)$('linkHint').textContent='Check Multiplayer history for your friend’s score. Reopen Share to invite another friend.';
+        if(pendingShare)$('linkHint').textContent='Share again to invite more friends to this leaderboard.';
         if(!$('duelSetup').hidden)$('linkHint').textContent='Ready when you are. Each player gets their own timer.';
       }catch(e){if(v===viewToken&&e.name!=='AbortError')$('linkHint').textContent='Use Copy link to share in a message.'}
     };
-    const invite=d=>['2',d.id,encode(d.grid)].join('.');
+    const invite=d=>d.group?['4',d.id,encode(d.grid),80].join('.'):['2',d.id,encode(d.grid)].join('.');
     function selectSize(n,resume){
       viewToken++;chosen=n;
-      draft=resume||{grid:choose('simulated',n).grid,id:code(16),seat:'a'};
+      draft=resume||{grid:choose('simulated',n).grid,id:code(16),seat:'a',group:true};
       for(const b of sizes)b.setAttribute('aria-pressed',String(Number(b.dataset.duelSize)===n));
       $('startDuel').disabled=!draft.sent;
       $('newInvite').hidden=!draft.sent;
       $('startDuel').textContent='Start '+titleFor(n)+' · 1:20';
       $('duelSetup').insertBefore($('duelLinks'),$('startDuel'));
       shareLink(invite(draft),false);
-      linkText='Play this '+titleFor(n)+' board with me. We each get 80 seconds!';
+      linkText='Play this '+titleFor(n)+' board with me. We each get 80 seconds!'+(draft.group?' Finish to see everyone’s scores.':'');
       $('duelShare').querySelector('span').textContent='Send board';
-      $('linkHint').textContent=draft.sent?'You shared this board. Start when you’re ready.':'Share with one friend to unlock Start.';
+      $('linkHint').textContent=draft.group?
+        (draft.sent?'Invite more friends or start when you’re ready.':'Send one link to your group to unlock Start.'):
+        'This older link is for two players. Make a new board to invite a group.';
     }
     sizes.forEach(b=>b.onclick=()=>{
       const n=Number(b.dataset.duelSize);
@@ -1595,7 +1611,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     });
     $('newInvite').onclick=()=>{store('sent-board',null);selectSize(chosen)};
     function setup(n=size,resume=false){
-      show('duelSetup','Challenge a friend');
+      show('duelSetup','Challenge friends');
       const last=resume&&read('sent-board',null);
       if(last?.sent&&last.seat==='a'&&/^[a-f0-9]{32}$/.test(last.id)&&/^(?:[A-Z]{16}|[A-Z]{25})$/.test(last.grid)&&
          !attemptsFor(last.grid).some(r=>r.shareId===last.id))selectSize(Math.sqrt(last.grid.length),last);
@@ -1642,6 +1658,16 @@ function makeSortMenu(id,restore,defaultColumn,changed){
         cards.append(card);
       });
       $('duelVerdict').textContent=titleFor(n)+' · Max '+format(sum(list))+' · '+(x===y?'Even scores':format(Math.abs(x-y))+' pts apart');
+      comparisonWords(list,a,b,role,local);
+      if(role===2)shareLink(match.payload,true);
+      $('duelFooter').hidden=false;
+      $('duelReview').textContent=local?'Review':'Done';
+      $('shareCompared').hidden=!local;
+      $('shareCompared').onclick=()=>sharePlayed(local);
+      $('duelRematch').textContent='Rematch';
+      $('duelRematch').onclick=()=>setup(n);
+    }
+    function comparisonWords(list,a,b,role,local){
       const groups=[[],[],[],[]];
       for(const w of list)groups[a.has(w)?(b.has(w)?2:0):(b.has(w)?1:3)].push(w);
       const tabs=$('duelTabs'),words=$('duelWords');
@@ -1673,13 +1699,113 @@ function makeSortMenu(id,restore,defaultColumn,changed){
         tabs.append(tab);
       });
       display(groups[1].length?1:groups[0].length?0:groups[2].length?2:3);
-      if(role===2)shareLink(match.payload,true);
-      $('duelFooter').hidden=false;
-      $('duelReview').textContent=local?'Review':'Done';
-      $('shareCompared').hidden=!local;
-      $('shareCompared').onclick=()=>sharePlayed(local);
-      $('duelRematch').textContent='Rematch';
-      $('duelRematch').onclick=()=>setup(n);
+    }
+    // Group results stay live after the first opponent. Keep the compact word
+    // masks so each player can compare their own words with any other player.
+    const boards=new Map();
+    const groupKey=r=>'standings-'+r.shareId+'-'+r.match.player;
+    function standings(r){
+      const key=groupKey(r);
+      let data=boards.get(key)??read(key,null);
+      if(r.standings?.rows?.length>(data?.rows?.length||0))data=r.standings;
+      if(data)boards.set(key,data);
+      return data;
+    }
+    function ranked(list,entries,me){
+      const rows=[];
+      for(const {id,name,words} of entries){
+        if(!validName(name)||!(/^[a-f0-9]{32}$/).test(id))continue;
+        try{
+          const found=unpack(list,words);
+          rows.push({id,name,words,score:sum(found),count:found.size});
+        }catch{} // Ignore a malformed result without hiding other players.
+      }
+      rows.sort((a,b)=>b.score-a.score||a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
+      rows.forEach((p,i)=>{p.rank=i&&p.score===rows[i-1].score?rows[i-1].rank:i+1});
+      if(!rows.some(p=>p.id===me))throw Error('Missing result');
+      return {rows,me};
+    }
+    function groupSummary(round){
+      const data=standings(round);
+      if(!data?.rows?.length)return;
+      const {rows,me}=data;
+      const mine=rows.find(p=>p.id===me),other=rows.find(p=>p.id!==me);
+      if(!mine||!other)return;
+      if(rows.length===2)return other.name+' · '+format(other.score)+' pts · '+
+        (other.score===mine.score?'Tie':other.score>mine.score?'Loss':'Win');
+      return '#'+mine.rank+' of '+rows.length+' · '+other.name+' · '+format(other.score)+' pts';
+    }
+    function groupRound(round,archive){
+      const {id,player,name}=round.match,list=[...answers].sort(),grid=round.grid;
+      const n=Math.sqrt(grid.length),max=format(sum(list)),button=$('challengeAgain');
+      const panel=$('standings'),table=$('playersList');
+      const provisional=ranked(list,[{id:player,name,words:round.match.bits||packWords(list,new Set(round.found))}],player);
+      let selection,comparison,previous;
+      function update(){
+        if(shownRound!==round||mode!=='review'||!dialog.open||panel.hidden||$('duelCompare').hidden)return;
+        const data=standings(round)||provisional;
+        const {rows,me}=data,mine=rows.find(p=>p.id===me);
+        const phase=status(round);
+        const message={
+          checking:'Checking scores…',offline:'Offline · Scores refresh when you reconnect',
+          failed:'Couldn’t check scores',denied:'Open on the device you used to play',
+          waiting:rows.length===1?'You’re first! Scores will appear here as friends finish.':'Tap a player to compare words.'
+        }[phase];
+        $('groupStatus').textContent=phase==='waiting'&&rows.length>3?'Scroll for all '+rows.length+' players. Tap a name to compare.':message;
+        $('retryGroup').hidden=!['failed','denied'].includes(phase)||!cloud;
+        $('rankInfo').textContent=titleFor(n)+' · '+(round.duration?'1:20':'Untimed')+' · '+(rows.length===1?'1 player':'Rank '+mine.rank+' of '+rows.length);
+        if(previous===data)return;
+        previous=data;
+        const other=rows.find(p=>p.id===selection&&p.id!==me)||rows.find(p=>p.id!==me);
+        selection=other?.id;
+        const fragment=document.createDocumentFragment();
+        for(const entry of rows){
+          const self=entry.id===me;
+          const row=element(self?'div':'button',undefined,'player-score');
+          row.classList.toggle('my-score',self);
+          row.classList.toggle('top-score',entry.rank===1);
+          const label=element('span',self?'You':entry.name,'player-name');
+          if(self)label.append(element('small',entry.name));
+          row.append(element('b','#'+entry.rank),label,element('span',entry.count+' found','player-count'),element('strong',format(entry.score)));
+          if(!self){
+            row.setAttribute('aria-pressed',String(selection===entry.id));
+            row.onclick=()=>{
+              selection=entry.id;
+              for(const item of table.querySelectorAll('button'))item.setAttribute('aria-pressed',String(item===row));
+              showWords(entry);
+            };
+          }
+          fragment.append(row);
+        }
+        const top=table.scrollTop;
+        table.replaceChildren(fragment);table.scrollTop=top;
+        $('duelVerdict').hidden=$('duelTabs').hidden=$('duelWords').hidden=!other;
+        if(other)showWords(other);
+        function showWords(entry){
+          if(comparison===entry.id)return;
+          comparison=entry.id;
+          $('duelVerdict').textContent='You vs. '+entry.name+' · Max '+max;
+          comparisonWords(list,unpack(list,mine.words),unpack(list,entry.words),1,round);
+        }
+      }
+      function action(){
+        show('duelCompare','Leaderboard');
+        panel.hidden=false;$('duelCards').hidden=true;
+        $('retryGroup').onclick=()=>startCheck(round,true,list);
+        $('duelFooter').hidden=$('shareCompared').hidden=false;
+        $('shareCompared').onclick=()=>sharePlayed(round);
+        $('duelReview').textContent='Review';
+        $('duelRematch').textContent='Rematch';
+        $('duelRematch').onclick=()=>setup(n);
+        previous=comparison=null;
+        table.scrollTop=0;
+        update();
+        if(!checks.has(id))startCheck(round,false,list);
+      }
+      currentReview={id,update};
+      button.textContent='Results';button.onclick=action;
+      startCheck(round,['denied','failed'].includes(checks.get(id)?.state),list);
+      if(!archive)action();
     }
     // Scores travel as one bit per playable word. The fallback link also
     // works if either player loses their network connection during a game.
@@ -1703,6 +1829,11 @@ function makeSortMenu(id,restore,defaultColumn,changed){
       return checks.get(r.shareId)?.state||'checking';
     }
     function summary(r){
+      if(r.match?.player){
+        const summary=groupSummary(r);
+        if(summary)return summary;
+        if(status(r)==='waiting')return 'Waiting for friends';
+      }
       const theirs=scoreFor(r);
       if(Number.isSafeInteger(theirs)){
         const outcome=theirs===r.score?'Tie':theirs>r.score?'Loss':'Win';
@@ -1748,7 +1879,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
         clearTimeout(job.timer);job.state=value;renderStatus(round);
       };
       const fail=e=>state(e?.code==='permission-denied'?'denied':'failed');
-      const postedKey='posted-'+id+'-'+seat;
+      const postedKey='posted-'+id+'-'+(round.match.player||seat);
       const posted=read(postedKey,false);
       let list=initialList;
       async function getList(){
@@ -1770,15 +1901,35 @@ function makeSortMenu(id,restore,defaultColumn,changed){
              (currentReview?.id===id||($('historyDialog').open&&historyMulti)))buzz('result');
         }catch{fail()}
       }
+      async function receiveGroup(entries,me){
+        try{
+          const answers=await getList();
+          if(!current())return;
+          const data=ranked(answers,entries,me);
+          const prior=standings(round);
+          const fresh=prior?data.rows.length>prior.rows.length:data.rows.length>1;
+          const key=groupKey(round);
+          boards.set(key,data);store(key,data);
+          state('waiting');
+          if(round.match.guest&&user)flushRounds();
+          if(fresh&&mode!=='playing'&&!document.hidden&&
+             (currentReview?.id===id||($('historyDialog').open&&historyMulti)))buzz('result');
+        }catch{fail()}
+      }
       async function run(){
         const peer=peerFor(round);
+        // Guest entries synced to another device cannot create a second
+        // submission under that browser's anonymous account.
+        if(round.match.player&&round.match.guest&&!round.session&&!posted){state('denied');return}
         if(peer!=null&&posted){await receive(peer,opponent(round));return}
         if(!cloud||!navigator.onLine||document.hidden){state(navigator.onLine?'failed':'offline');return}
         renderStatus(round);
         job.timer=setTimeout(()=>state('failed'),12000);
         const words=posted?null:(round.match.bits??packWords(await getList(),new Set(round.found)));
         if(!current())return;
-        job.off=cloud.exchange(id,seat,words,receive,fail,round.match.guest,{
+        const player=round.match.player;
+        job.off=cloud.exchange(id,seat,words,player?receiveGroup:receive,fail,round.match.guest,{
+          player,
           owner:round.owner,posted,name:validName(round.match.name)?round.match.name:undefined,
           postedNow:()=>store(postedKey,true),
           waiting:()=>state('waiting')
@@ -1794,7 +1945,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
         if(!r.match?.seat)continue;
         const id=r.shareId;
         const needsPost=r.match.direct&&!read('posted-'+id+'-'+r.match.seat,false);
-        if(!needsPost&&peerFor(r)!=null&&Number.isSafeInteger(scoreFor(r))){
+        if(!r.match.player&&!needsPost&&peerFor(r)!=null&&Number.isSafeInteger(scoreFor(r))){
           if(checks.has(id)){stopCheck(id);renderStatus(r)}
           else if(id===currentReview?.id)renderStatus(r);
           continue;
@@ -1899,20 +2050,22 @@ function makeSortMenu(id,restore,defaultColumn,changed){
       if(!archive)action();
     }
     async function openShared(payload,v){
-      const played=payload.startsWith('3.');
-      const pattern=played?
+      const group=payload.startsWith('4.'),played=payload.startsWith('3.')||(group&&payload.split('.').length===6);
+      const pattern=group?
+        /^4\.[0-9a-f]{32}\.[A-Za-z0-9_-]{22,34}\.(?:80|0)(?:\.[A-Za-z0-9_]{3,20}\.\d{1,9})?$/:played?
         /^3\.[0-9a-f]{32}\.[A-Za-z0-9_-]{22,34}\.(0|80)\.[A-Za-z0-9_]{3,20}\.\d{1,9}(?:\.[ab]\.[A-Za-z0-9_-]{0,2999})?$/:
         /^2\.[0-9a-f]{32}\.[A-Za-z0-9_-]{22,34}(?:\.[ab]\.[A-Za-z0-9_-]{0,3000})?$/;
       if(!pattern.test(payload))throw Error();
       const [,id,data,...fields]=payload.split('.'),grid=readGrid(data,played);
-      const [time,name,target]=played?fields:[80],duration=Number(time);
-      const [sender,bits]=played?fields.slice(3):fields;
+      const [time,name,target]=played||group?fields:[80],duration=Number(time);
+      const [sender,bits]=group?[]:played?fields.slice(3):fields;
       await historyReady;
       if(navigator.onLine)await Promise.race([restored,new Promise(done=>setTimeout(done,2800))]);
       try{dictionaryWords=await TrainerWords.words()}
       catch{if(v===viewToken){show(null,'Dictionary unavailable');note('Reconnect and open the challenge link again.')}return}
       if(!dialog.open||v!==viewToken)return;
       const local=attemptsFor(grid).find(r=>r.shareId===id);
+      if(local&&(!!local.match?.player!==group||local.duration!==duration))throw Error();
       const friend=bits!=null?unpack([...TrainerWords.solve(grid,dictionaryWords)].sort(),bits):null;
       if(local){
         if(sender&&sender!==local.match.seat&&peerFor(local)==null)remember(local,bits,sum(friend),name);
@@ -1923,11 +2076,16 @@ function makeSortMenu(id,restore,defaultColumn,changed){
         return;
       }
       const seat=read('outgoing-'+id,false)?'a':sender==='b'?'a':'b';
-      received={grid,id,seat,duration,played};
+      received={grid,id,seat,duration,played,group};
       if(sender&&sender!==seat){received.peer=bits;received.peerName=name}
       show('duelInvite','Friend challenge');
       $('inviteInfo').textContent=titleFor(Math.sqrt(grid.length))+' · '+(duration?'1:20':'Untimed')+' · Starter dictionary';
-      if(played){
+      if(group){
+        $('duelTitle').textContent='Group challenge';
+        $('inviteText').textContent=(played?name+' already played this board and scored '+format(Number(target))+' points. ':'')+
+          'Finish to see everyone’s scores and compare words.';
+        $('inviteClock').hidden=!duration;
+      }else if(played){
         $('inviteText').textContent=name+' already played this board and scored '+format(Number(target))+' points. Can you beat it?';
         $('inviteClock').hidden=!duration;
       }
@@ -1936,6 +2094,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
       if(mode==='playing'||!dialog.open)return;
       const {grid,id,seat}=match;
       active=seat?{id,seat,guest:!user,name:username}:{id,opponent:match.host};
+      if(match.group)active.player=code(16);
       if(match.played)active.played=true;
       if(match.peer!=null){active.peer=match.peer;active.peerName=match.peerName}
       if(read('sent-board',null)?.id===id)store('sent-board',null);
@@ -1957,6 +2116,15 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     };
     $('challenge').onclick=()=>setup(size,true);
     $('acceptDuel').onclick=()=>start(received);
+    if(guestOnly){
+      $('nativeJoin').hidden=false;
+      $('nativeOpen').onclick=()=>{
+        const part=$('nativeLink').value.match(/#challenge=([1-4]\.[A-Za-z0-9_.-]{1,6000})/);
+        if(!part){note('Paste a Word Trainer challenge link first.');return}
+        $('nativeLink').value='';
+        location.hash='challenge='+part[1];
+      };
+    }
     function finish(round){
       if(active){
         round.shareId=active.id;round.match=active;
@@ -1971,6 +2139,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     }
     function reviewRound(round,archive){
       currentReview=null;queueChecks();
+      if(round.match?.player)return groupRound(round,archive);
       if(round.match?.seat)return sharedRound(round,archive);
       const button=$('challengeAgain'),reply=round.shareId&&(replies.get(round.shareId)||read('reply-'+round.shareId,null));
       const guest=round.match?.opponent!==undefined;
@@ -2003,7 +2172,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
       show(null,'Opening challenge…');
       const v=viewToken;
       try{
-        if(payload.startsWith('2.')||payload.startsWith('3.')){await openShared(payload,v);return}
+        if(/^[234]\./.test(payload)){await openShared(payload,v);return}
         if(payload.length>6000||!/^1\.[0-9a-f]{12}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*(\.[A-Za-z0-9_-]*)?$/.test(payload))throw Error();
         const [,id,data,host,reply]=payload.split('.'),grid=readGrid(data);
         await historyReady;
@@ -2038,7 +2207,7 @@ function makeSortMenu(id,restore,defaultColumn,changed){
     function afterRound(){
       if(waiting){waiting=false;receive()}
     }
-    return {receive,finish,reviewRound,afterRound,sharePlayed,sum,summary,queueChecks,stopAll,peerFor,scoreFor,opponent};
+    return {receive,finish,reviewRound,afterRound,sharePlayed,sum,summary,standings,queueChecks,stopAll,peerFor,scoreFor,opponent};
   })();
   const historyReady=readHistory();
   soundSwitch();syncSize();load().then(challenges.receive);
@@ -2071,12 +2240,12 @@ function makeSortMenu(id,restore,defaultColumn,changed){
             });
             if(!updated)return retry();
           }
-          $('learnStyle').href='./learn.css?v=16-current';
+          $('learnStyle').href='./learn.css?v=17-current';
         }
       }
     }
     const script=document.createElement('script');
-    script.src='./learn.js?v=16';
+    script.src='./learn.js?v=17';
     script.onload=()=>{if(window.ratesReady)tab.disabled=false;else retry()};
     script.onerror=retry;
     document.head.append(script);

@@ -1,6 +1,6 @@
 import {initializeApp} from 'firebase/app';
 import {getAuth,GoogleAuthProvider,onAuthStateChanged,signInWithPopup,signInAnonymously,signOut} from 'firebase/auth';
-import {getFirestore,doc,collection,onSnapshot,setDoc,writeBatch} from 'firebase/firestore';
+import {getFirestore,getDocFromServer,doc,collection,onSnapshot,setDoc,writeBatch} from 'firebase/firestore';
 const config={...{"authDomain": "word-hunt-trainer.firebaseapp.com", "projectId": "word-hunt-trainer", "storageBucket": "word-hunt-trainer.firebasestorage.app", "messagingSenderId": "853498380648", "appId": "1:853498380648:web:1197696e6492d510cf96dd"},apiKey:window.trainerWebKey};
 const app=initializeApp(config);
 const auth=getAuth(app);
@@ -57,6 +57,37 @@ export function exchange(id,seat,words,receive,fail,guest,options={}){
    const ref=side=>doc(getFirestore(client),'duels',id,'scores',side);
    const uid=session.currentUser?.uid;
    if(!uid||(!guest&&options.owner!==uid))throw Error('Account changed');
+   if(options.player){
+     const db=getFirestore(client),room=doc(db,'games',id);
+     const member=doc(room,'members',uid),results=collection(room,'results');
+     let mine=options.player;
+     if(!options.posted){
+       // Publish a single result and the private membership in one commit.
+       // A reconnect or a second device can only recover the original entry.
+       const existing=await getDocFromServer(member);
+       if(stopped||session.currentUser?.uid!==uid)return;
+       if(existing.exists())mine=existing.data().player;
+       else{
+         const batch=writeBatch(db);
+         batch.set(member,{player:mine});
+         batch.set(doc(results,mine),{words,name:options.name});
+         try{await batch.commit()}
+         catch(err){
+           if(err.code!=='permission-denied')throw err;
+           const saved=await getDocFromServer(member);
+           if(!saved.exists())throw err;
+           mine=saved.data().player;
+         }
+       }
+       if(mine===options.player)options.postedNow?.();
+     }
+     if(stopped||session.currentUser?.uid!==uid)return;
+     off=onSnapshot(results,{includeMetadataChanges:true},snap=>{
+       if(stopped||snap.metadata.hasPendingWrites||snap.metadata.fromCache||session.currentUser?.uid!==uid)return;
+       receive(snap.docs.map(d=>({id:d.id,name:d.data().name,words:d.data().words})),mine);
+     },err=>{if(!stopped)fail(err)});
+     return;
+   }
    if(!options.posted){
      const score={uid,words};
      if(options.name)score.name=options.name;

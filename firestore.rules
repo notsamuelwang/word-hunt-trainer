@@ -19,6 +19,36 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['record'])
         && request.resource.data.record is string && request.resource.data.record.size() < 80000;
     }
+    // A member and the corresponding result must be created together.
+    // A random player ID keeps account IDs out of the shared standings.
+    match /games/{game} {
+      function membership() {
+        return /databases/$(database)/documents/games/$(game)/members/$(request.auth.uid);
+      }
+      function score(player) {
+        return /databases/$(database)/documents/games/$(game)/results/$(player);
+      }
+      match /members/{uid} {
+        allow get: if request.auth != null && uid == request.auth.uid;
+        allow create: if request.auth != null && uid == request.auth.uid
+          && game.matches('[0-9a-f]{32}')
+          && request.resource.data.keys().hasOnly(['player'])
+          && request.resource.data.player.matches('[0-9a-f]{32}')
+          && !exists(score(request.resource.data.player))
+          && existsAfter(score(request.resource.data.player));
+      }
+      match /results/{player} {
+        allow read: if request.auth != null && exists(membership());
+        allow create: if request.auth != null && game.matches('[0-9a-f]{32}')
+          && player.matches('[0-9a-f]{32}')
+          && request.resource.data.keys().hasOnly(['name','words'])
+          && validName(request.resource.data.name)
+          && request.resource.data.words is string
+          && request.resource.data.words.size() < 3000
+          && request.resource.data.words.matches('[A-Za-z0-9_-]*')
+          && getAfter(membership()).data.player == player;
+      }
+    }
     match /duels/{room}/scores/{seat} {
       function participant() {
         let other = seat == 'a' ? 'b' : 'a';

@@ -19,7 +19,9 @@ The browser receives the [public Firebase web identifier](https://firebase.googl
 
 Use Settings to change the randomly assigned guest name. Sign in with Google from Settings, History or a challenge to sync the username and private history. Players see the username you used for a match. Names are editable and do not verify identity.
 
-Use Challenge to send a fresh board before playing. To send a completed board, select Share in review or beside the score in History. The invitation includes your username, board, time limit and score. After both players submit, the app compares word lists through Firebase. Anyone with the link can claim an open seat. Share it with one opponent and open Share again for each new opponent.
+Use Challenge to share a fresh board with a group before playing. To send a completed board, select Share beside the score in History or in review. Its invitation also includes your username and target score. Re-sharing the same attempt keeps everyone on one leaderboard. Anyone with the link can join, so only send it to the intended group. Older two-player links keep their original audience.
+
+Group challenges accept one result per authenticated identity. Guest identities are browser-specific. Once a player submits, they can see all submitted usernames and scores and compare word lists. Scores are calculated from words valid on that board. This is friendly practice with client-side timing and scoring. The game does not independently verify who played or prevent someone from using a different guest session.
 
 History checks recent and visible matches while the site is open. A guest match still awaiting a result may need to be opened in its original browser. Manual score links contain the submitted words. Local labels for older matches stay on the device.
 
